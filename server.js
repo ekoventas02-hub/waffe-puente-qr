@@ -88,7 +88,11 @@ async function iniciarWhatsApp() {
   let Baileys;
   let QRCode;
   try {
-    Baileys = require('@whiskeysockets/baileys');
+    // Baileys 7.x es ESM-only: se carga con import() dinámico para que el
+    // puente (CommonJS) siga funcionando en Node 18+ sin convertirlo a ESM.
+    // (En Node 22+ el require() también funcionaría, pero el import() es
+    // seguro en todas las versiones que acepta el puente.)
+    Baileys = await import('@whiskeysockets/baileys');
     QRCode = require('qrcode');
   } catch (e) {
     wa.estado = 'no instalado';
@@ -121,7 +125,9 @@ async function iniciarWhatsApp() {
       if (connection === 'open') {
         wa.estado = 'conectado';
         wa.qr = null;
-        wa.numero = sock.user ? sock.user.id.split(':')[0] : '';
+        // En 7.x sock.user.id puede ser un LID; phoneNumber trae el número.
+        const idUsuario = (sock.user && (sock.user.phoneNumber || sock.user.id)) || '';
+        wa.numero = idUsuario.split(':')[0].split('@')[0];
         wa.detalle = 'Conectado a WhatsApp.';
       }
       if (connection === 'close') {
@@ -174,10 +180,12 @@ async function atenderMensajeWhatsApp(msg) {
   if (!msg.message) return;
   if (msg.key.fromMe) return;
   if (msg.key.remoteJid === 'status@broadcast') return;
+  // Solo chats 1 a 1. En Baileys 7.x el remitente puede venir como LID
+  // (@lid) en vez de número (@s.whatsapp.net); el número se resuelve
+  // desde remoteJidAlt. Si no se puede resolver, se ignora el mensaje.
+  const numero = listaBlanca.numeroRemitente(msg.key);
+  if (!numero) return;
   const jid = msg.key.remoteJid;
-  if (!jid || !jid.endsWith('@s.whatsapp.net')) return; // solo chats 1 a 1
-
-  const numero = jid.split('@')[0];
   // Solo Uriel: los demas se ignoran en silencio (ni se les responde).
   if (!autorizado(numero)) {
     console.log('Mensaje ignorado de numero no autorizado: ' + numero);

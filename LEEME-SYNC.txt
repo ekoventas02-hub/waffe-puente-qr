@@ -3,6 +3,59 @@ LEEME-SYNC — Puente WhatsApp Waffe J&G, versión Railway CON sincronización a
 Fecha: 2026-12-06/07. Basado en waffle-puente-qr-railway (v1). No se tocó el puente
 v1 original (waffe-puente-qr-build/) ni la app v2 (waffe-v2-build/).
 
+BAILEYS 7.1.1 — ACTUALIZACIÓN 2026-12-07 (carpeta -v7, zip waffe-puente-qr-railway-sync-v7.zip)
+---------------------------------------------------------------------------------------------
+POR QUÉ: con Baileys 6.17.16 el puente se conectaba bien a WhatsApp, pero CADA
+mensaje entrante moría dentro de Baileys ("unexpected error in 'processing
+message'") y nuestro código nunca veía los mensajes: sin respuesta, sin
+registro, sin línea de error propia. Baileys 6.17.16 ya no procesa los
+mensajes del WhatsApp actual. La 7.1.1 es la versión vigente (7.1.1,
+publicada 2026-12-07) y corrige el protocolo.
+
+QUÉ CAMBIÓ EN EL CÓDIGO (solo 3 cosas, el resto sigue igual):
+- server.js: Baileys 7.x es ESM-only y el puente es CommonJS, así que ahora
+  se carga con `await import('@whiskeysockets/baileys')` dentro de
+  iniciarWhatsApp() (funciona en Node 18+; el require() solo serviría en
+  Node 22+). Todo lo demás — makeWASocket, useMultiFileAuthState,
+  fetchLatestBaileysVersion, downloadMediaMessage, DisconnectReason,
+  eventos 'connection.update' y 'messages.upsert', sock.sendMessage,
+  sock.updateMediaMessage, sock.logout() — sigue con la misma API.
+- server.js + listaBlanca.js (NUEVO numeroRemitente): en 7.x el remitente
+  de un chat 1 a 1 puede venir como LID (@lid) en vez de número
+  (@s.whatsapp.net); el número se resuelve desde remoteJidAlt del propio
+  mensaje. Si no se puede resolver, el mensaje se ignora como antes.
+  Las respuestas se siguen mandando al JID original (LID o PN, ambos valen).
+- server.js: el "número vinculado" que muestra el panel ahora usa
+  sock.user.phoneNumber cuando existe (en 7.x sock.user.id puede ser un LID).
+- useMultiFileAuthState sigue (está obsoleto en 7.1 pero funciona, ahora con
+  escrituras atómicas). NO se cambió a useSqliteAuthState a propósito: eso
+  cambiaría el formato de la sesión guardada. Queda para después, si acaso.
+- package.json / package-lock.json: @whiskeysockets/baileys ^7.1.1.
+
+¿HAY QUE ESCANEAR UN QR NUEVO?
+- En principio NO: libsignal 7 mantiene el mismo formato de sesión que 6.x
+  (los autores probaron sesiones de 6.17.16 migrando a 7.x) y useMultiFile-
+  AuthState lee la misma carpeta auth/ del volumen. Al subir esta versión,
+  Railway redespliega y el puente debería reconectar con la sesión guardada.
+- PERO: si tras el despliegue el panel muestra error de sesión/conexión, o
+  WhatsApp no conecta, pulsa "Desconectar (cerrar sesión)" en la pestaña
+  WhatsApp del panel: borra la carpeta auth/ y sale un QR nuevo para
+  escanear con el número de prueba. (En 7.1, si la sesión está corrupta,
+  Baileys lanza AuthFileCorruptError en vez de arrancar corrupto; el botón
+  Desconectar lo resuelve.)
+- Después de subirlo, haz la prueba completa: un mensaje de texto ("ingreso
+  100000 venta de prueba" + "sí") y un baucher con su texto, y verifica que
+  el registro aparezca en el panel del puente Y en el panel de waffejyg.com.
+
+PRUEBAS DE ESTA VERSIÓN (en copias /tmp con npm install, nunca en la
+carpeta del entregable): node --check en los 10 archivos JS; numeroRemitente
+7/7 casos (PN, LID con/sin alt, grupo, broadcast, sin key); probar.js
+114/114; probar-login.js 22/22; humo en vivo: servidor arranca, /api/estado
+200, /login 302 (sin clave) / formulario (con clave), panel 200, POST
+/api/chat responde el cerebro local. WhatsApp real NO se pudo probar en
+este entorno (el proxy bloquea el WebSocket de WhatsApp, igual que con
+6.x); el socket 7.1.1 sí se crea y reintenta la conexión como debe.
+
 QUÉ CAMBIÓ
 ----------
 - sync.js (NUEVO): envía cada registro confirmado por WhatsApp al panel web

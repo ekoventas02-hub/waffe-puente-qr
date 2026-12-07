@@ -41,4 +41,23 @@ function autorizado(numero, config) {
   return lista.includes(n);
 }
 
-module.exports = { digitos, esNumeroReal, listaLimpia, configurada, autorizado };
+// Número de teléfono del remitente de un mensaje de WhatsApp.
+//
+// En Baileys 7.x el remoteJid de un chat 1 a 1 puede venir como LID
+// (@lid) en vez de número (@s.whatsapp.net); en ese caso el número está
+// en remoteJidAlt (el JID alterno que trae el propio mensaje). Si el
+// remitente no es un chat 1 a 1, o no se puede resolver el número,
+// devuelve '' y el mensaje se ignora.
+function numeroRemitente(key) {
+  if (!key) return '';
+  const jid = String(key.remoteJid || '');
+  if (jid.endsWith('@s.whatsapp.net')) return digitos(jid);
+  if (jid.endsWith('@lid')) {
+    const alt = String(key.remoteJidAlt || '');
+    if (alt.endsWith('@s.whatsapp.net')) return digitos(alt);
+    return '';
+  }
+  return '';
+}
+
+module.exports = { digitos, esNumeroReal, listaLimpia, configurada, autorizado, numeroRemitente };

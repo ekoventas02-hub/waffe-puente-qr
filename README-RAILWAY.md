@@ -41,8 +41,7 @@ del Volumen (`DATA_DIR`).
   para que el puente quede prendido 24/7 hay que pasar al plan Hobby
   ($5/mes).
 - **El panel queda público si no pones `PANEL_PASSWORD`** (así es como se escanea el QR). Úsalo solo para la prueba, con el número de prueba y sin datos reales; o pon la clave en Variables desde el principio y entra con ella.
-- Baileys 6.17.16 tiene una vulnerabilidad conocida: piloto solo con
-  número de prueba.
+- Baileys 7.1.1 (actualizado 2026-12-07; la 6.17.16 ya no procesaba los mensajes del WhatsApp actual). Piloto solo con número de prueba.
 
 ## Para uso real (después de la prueba)
 

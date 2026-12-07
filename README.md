@@ -93,7 +93,7 @@ Hoy el lector es OCR (`lectorBaucher: "ocr"` en `data/config.json`): gratis, sin
 
 ## Advertencias del piloto
 
-- **Baileys 6.17.16 tiene una vulnerabilidad conocida** (suplantación de identidad, GHSA-qvv5-jq5g-4cgg): por eso el piloto va **solo con número de prueba**. La versión recomendada es 6.7.22+ o 7.0.0, pero esta es la versión probada con la base del agente de ventas; si el piloto pasa a uso real, hay que actualizar Baileys y volver a probar la conexión.
+- **Baileys 7.1.1 (actualizado 2026-12-07):** la 6.17.16 ya no procesaba los mensajes del WhatsApp actual (cada mensaje entrante moría dentro de Baileys sin llegar al código), por eso se subió a la 7.1.1. El piloto sigue siendo **solo con número de prueba** porque el QR no es oficial.
 - **WhatsApp puede bloquear números que usan QR no oficial.** Nunca vincules el número principal sin antes probar con uno de prueba.
 - **El OCR no es perfecto:** en fotos borrosas, cortadas o capturas de chat oscuras puede leer mal el monto o el destinatario. Por eso la confirmación manual es obligatoria: si algo salió mal en la tarjeta, Uriel lo corrige con un mensaje antes de decir "sí".
 - **No mueve plata ni hace transferencias:** solo registra y consulta.
