@@ -1,0 +1,303 @@
+// probar.js — Pruebas del puente Waffe J&G (QR) sin WhatsApp.
+//
+// Corre el cerebro, el lector de baucheres y la lista blanca contra
+// los datos VACIOS del puente y verifica que registre y responda como
+// debe. Hace copia de seguridad de data/, corre las pruebas y restaura
+// todo al final (las pruebas no dejan movimientos de prueba en los datos).
+//
+// Los datos de las pruebas son FICTICIOS (Cliente Ejemplo, números
+// 3000000000, referencias M00000000): ningún dato real de Alejo ni de
+// Uriel va en las pruebas.
+//
+// Uso: node probar.js
+// Salida: "Resultado: N pasadas, 0 fallidas." y código 0 si todo pasa.
+
+const fs = require('fs');
+const path = require('path');
+const os = require('os');
+const store = require('./store');
+const agent = require('./cerebro');
+const listaBlanca = require('./listaBlanca');
+const baucher = require('./baucher');
+const conceptos = require('./conceptos');
+
+const DATA = path.join(__dirname, 'data');
+const RESPALDO = path.join(__dirname, 'data-respaldo-prueba');
+
+let pasadas = 0;
+let fallidas = 0;
+
+function verificar(nombre, condicion, detalle) {
+  if (condicion) {
+    pasadas++;
+    console.log('  OK  ' + nombre);
+  } else {
+    fallidas++;
+    console.log('  FALLO  ' + nombre + (detalle ? ' — ' + detalle : ''));
+  }
+}
+
+function contiene(texto, pedazo) {
+  return (texto || '').toLowerCase().includes(pedazo.toLowerCase());
+}
+
+function respaldar() {
+  fs.rmSync(RESPALDO, { recursive: true, force: true });
+  fs.cpSync(DATA, RESPALDO, { recursive: true });
+}
+function restaurar() {
+  fs.rmSync(DATA, { recursive: true, force: true });
+  fs.cpSync(RESPALDO, DATA, { recursive: true });
+  fs.rmSync(RESPALDO, { recursive: true, force: true });
+}
+
+function movimientos() {
+  return store.leer('movimientos.json', []);
+}
+function decir(cliente, texto) {
+  return agent.responder(texto, cliente).respuesta;
+}
+
+// Construye un PDF mínimo de una página con las líneas de texto dadas
+// (comprobante con texto incrustado, como lo genera el banco).
+function construirPdf(lineas) {
+  const objetos = [];
+  objetos[1] = '<< /Type /Catalog /Pages 2 0 R >>';
+  objetos[2] = '<< /Type /Pages /Kids [3 0 R] /Count 1 >>';
+  objetos[3] = '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>';
+  let contenido = '';
+  let y = 720;
+  for (const linea of lineas) {
+    const esc = linea.replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)');
+    contenido += 'BT /F1 14 Tf 72 ' + y + ' Td (' + esc + ') Tj ET\n';
+    y -= 24;
+  }
+  objetos[4] = '<< /Length ' + Buffer.byteLength(contenido) + ' >>\nstream\n' + contenido + 'endstream';
+  objetos[5] = '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>';
+  let pdf = '%PDF-1.4\n';
+  const offsets = [0];
+  for (let i = 1; i <= 5; i++) {
+    offsets[i] = Buffer.byteLength(pdf);
+    pdf += i + ' 0 obj\n' + objetos[i] + '\nendobj\n';
+  }
+  const xrefPos = Buffer.byteLength(pdf);
+  pdf += 'xref\n0 6\n0000000000 65535 f \n';
+  for (let i = 1; i <= 5; i++) {
+    pdf += String(offsets[i]).padStart(10, '0') + ' 00000 n \n';
+  }
+  pdf += 'trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n' + xrefPos + '\n%%EOF';
+  return Buffer.from(pdf, 'latin1');
+}
+
+async function main() {
+  respaldar();
+  try {
+    const cliente = 'prueba@wa.me';
+    const hoy = agent.hoyBogota();
+    console.log('Fecha de hoy (Bogotá): ' + hoy);
+
+    console.log('\n0. El puente arranca vacío (sin cifras inventadas)');
+    verificar('movimientos vacíos', movimientos().length === 0);
+    verificar('viajes vacíos', store.leer('viajes.json', []).length === 0);
+    verificar('cuentas por cobrar vacías', store.leer('cxc.json', []).length === 0);
+    verificar('fletes vacíos', store.leer('fletes.json', []).length === 0);
+    const cfg = store.leer('config.json', {});
+    verificar('negocio Waffe J&G Ingeniería', cfg.negocio === 'Waffe J&G Ingeniería');
+    verificar('lista blanca sin configurar (placeholder)', listaBlanca.configurada(cfg) === false);
+
+    console.log('\n1. Lista blanca: sin configurar no atiende a nadie');
+    verificar('placeholder 57XXXXXXXXXX no autoriza', listaBlanca.autorizado('573001112233', { autorizados: ['57XXXXXXXXXX'] }) === false);
+    verificar('lista vacía no autoriza a nadie', listaBlanca.autorizado('573001112233', { autorizados: [] }) === false);
+    verificar('número real autorizado', listaBlanca.autorizado('573001112233', { autorizados: ['573001112233'] }) === true);
+    verificar('autorizado aunque venga con + y espacios', listaBlanca.autorizado('+57 300 111 2233', { autorizados: ['573001112233'] }) === true);
+    verificar('número fuera de la lista no autorizado', listaBlanca.autorizado('573009998877', { autorizados: ['573001112233'] }) === false);
+    verificar('el dueño también está autorizado', listaBlanca.autorizado('573001112233', { autorizados: [], duenoTelefono: '573001112233' }) === true);
+
+    console.log('\n2. Registro con confirmación: nada se registra sin un sí');
+    let r = decir(cliente, 'pago realizado a Cliente Ejemplo $150.000');
+    verificar('pregunta antes de registrar', contiene(r, 'sí') && contiene(r, 'confirmar'));
+    verificar('todavía no hay movimientos', movimientos().length === 0);
+    r = decir(cliente, 'sí');
+    verificar('confirma el registro', contiene(r, 'registrado') || contiene(r, 'listo'));
+    verificar('ahora hay 1 movimiento', movimientos().length === 1);
+    verificar('es un gasto de $150.000', movimientos()[0].tipo === 'gasto' && movimientos()[0].valor === 150000);
+    verificar('guarda el destinatario', movimientos()[0].tercero === 'Cliente Ejemplo');
+
+    console.log('\n3. "no" cancela el registro');
+    decir(cliente, 'gasto de combustible $80.000');
+    r = decir(cliente, 'no');
+    verificar('cancela sin registrar', movimientos().length === 1);
+    verificar('avisa que no lo registró', contiene(r, 'no lo registro') || contiene(r, 'cancel'));
+
+    console.log('\n4. "gastos del día" es una PREGUNTA, nunca un gasto nuevo');
+    const antes = movimientos().length;
+    r = decir(cliente, 'gastos del día');
+    verificar('responde la lista con el total', contiene(r, '150.000'));
+    verificar('no creó ningún movimiento', movimientos().length === antes);
+    r = decir(cliente, '¿cuánto gasté hoy?');
+    verificar('también entiende "¿cuánto gasté hoy?"', contiene(r, '150.000'));
+    verificar('la pregunta no deja ningún pendiente', !store.leer('pendientes.json', {})[cliente]);
+    verificar('sigue sin crear movimientos', movimientos().length === antes);
+
+    console.log('\n5. Si falta el monto, lo pregunta');
+    r = decir(cliente, 'pago a Proveedor Ejemplo');
+    verificar('pide el monto', contiene(r, 'cuanto') || contiene(r, 'valor') || contiene(r, 'monto'));
+    verificar('sigue sin registrar', movimientos().length === antes);
+    r = decir(cliente, '120000');
+    verificar('con el monto pide confirmar', contiene(r, 'sí') || contiene(r, 'confirmar'));
+    r = decir(cliente, 'sí');
+    verificar('registró el gasto de $120.000', movimientos().length === antes + 1 && movimientos()[movimientos().length - 1].valor === 120000);
+
+    console.log('\n6. Entiende "2 millones" y corrige el valor');
+    r = decir(cliente, 'ingreso de Cliente Ejemplo 2 millones');
+    verificar('entiende 2 millones como $2.000.000', contiene(r, '2.000.000'));
+    r = decir(cliente, 'no, fueron 1.800.000');
+    verificar('corrige el valor a $1.800.000', contiene(r, '1.800.000'));
+    r = decir(cliente, 'sí');
+    const ultimo = movimientos()[movimientos().length - 1];
+    verificar('registró el ingreso corregido', ultimo.tipo === 'ingreso' && ultimo.valor === 1800000);
+
+    console.log('\n7. Consulta en medio de la confirmación no pierde el pendiente');
+    decir(cliente, 'gasto de materiales $50.000');
+    r = decir(cliente, 'gastos del día');
+    verificar('responde la consulta', contiene(r, '150.000'));
+    const pendiente = store.leer('pendientes.json', {})[cliente];
+    verificar('el registro sigue pendiente', pendiente && pendiente.esperando === 'confirmar');
+    r = decir(cliente, 'sí');
+    verificar('después del sí, se registró', movimientos().some((m) => m.valor === 50000));
+
+    console.log('\n8. Baucher CON concepto: no vuelve a preguntar el motivo');
+    const datosBaucher = {
+      monto: 200000, destinatario: 'Cliente Ejemplo', numero: '3000000000',
+      fecha: '2026-12-05', hora: '20:26', referencia: 'M00000000',
+      tipo: 'gasto', origen: 'Nequi',
+    };
+    let tarjeta = agent.proponerBaucher(datosBaucher, cliente, { archivo: 'baucher-prueba.jpg', concepto: 'Abono diseños web' });
+    verificar('la tarjeta muestra el concepto', contiene(tarjeta, 'Abono'));
+    verificar('la tarjeta muestra el monto', contiene(tarjeta, '200.000'));
+    verificar('la tarjeta muestra la referencia', contiene(tarjeta, 'M00000000'));
+    verificar('NO pregunta el motivo (ya lo trae)', !contiene(tarjeta, '¿Para qué fue el pago?'));
+    verificar('pide confirmar', contiene(tarjeta, '¿Lo registro así?'));
+    r = decir(cliente, 'sí');
+    const movBaucher = movimientos()[movimientos().length - 1];
+    verificar('registró el baucher', movBaucher && movBaucher.valor === 200000);
+    verificar('guardó el concepto del texto', contiene(movBaucher.descripcion || '', 'Abono diseños web'));
+    verificar('guardó el archivo del baucher', movBaucher.baucher === 'baucher-prueba.jpg');
+    verificar('guardó la referencia', movBaucher.referencia === 'M00000000');
+
+    console.log('\n9. Baucher SIN concepto: pregunta el motivo solo en ese caso');
+    tarjeta = agent.proponerBaucher(datosBaucher, cliente, { archivo: 'baucher-prueba-2.jpg' });
+    verificar('la tarjeta dice que falta el concepto', contiene(tarjeta, 'no lo indicaste'));
+    verificar('pregunta el motivo', contiene(tarjeta, '¿Para qué fue el pago?'));
+    r = decir(cliente, 'Abono diseños web');
+    verificar('junta el texto con el baucher', contiene(r, 'Abono'));
+    verificar('ahora pide confirmar, no el motivo', contiene(r, '¿Lo registro así?') && !contiene(r, '¿Para qué fue el pago?'));
+    r = decir(cliente, 'sí');
+    verificar('registró con el concepto del texto', contiene(movimientos()[movimientos().length - 1].descripcion || '', 'Abono diseños web'));
+
+    console.log('\n10. Corrección del concepto: "no, era para materiales" no cancela');
+    agent.proponerBaucher(datosBaucher, cliente, { archivo: 'baucher-prueba-3.jpg', concepto: 'Abono diseños web' });
+    r = decir(cliente, 'no, era para materiales');
+    verificar('cambió el concepto', contiene(r, 'Materiales'));
+    verificar('no canceló', !contiene(r, 'no lo registro'));
+    r = decir(cliente, 'sí');
+    verificar('registró con el concepto corregido', contiene(movimientos()[movimientos().length - 1].descripcion || '', 'para materiales'));
+
+    console.log('\n11. Cancelación clara del baucher');
+    const nAntes = movimientos().length;
+    agent.proponerBaucher(datosBaucher, cliente, { archivo: 'baucher-prueba-4.jpg', concepto: 'Abono diseños web' });
+    r = decir(cliente, 'no lo registres por favor');
+    verificar('canceló', contiene(r, 'no lo registro'));
+    verificar('no registró nada', movimientos().length === nAntes);
+
+    console.log('\n12. Baucher sin monto: pide el valor por texto');
+    tarjeta = agent.proponerBaucher({ monto: null, tipo: 'gasto' }, cliente, { archivo: 'baucher-borroso.jpg' });
+    verificar('avisa que no leyó el monto', contiene(tarjeta, 'monto') || contiene(tarjeta, 'valor'));
+
+    console.log('\n13. Lector genérico: Nequi, Bancolombia y Daviplata (datos ficticios)');
+    const nequi = baucher.parsearTextoBaucher(
+      'Envío Realizado\nPara\nCliente Ejemplo\n¿Cuánto?\n$ 200.000,00\nNúmero Nequi\n300 000 0000\nFecha\n05 de diciembre de 2026 a las 08:26 p. m.\nReferencia\nM00000000'
+    );
+    verificar('Nequi: monto $200.000', nequi.monto === 200000);
+    verificar('Nequi: destinatario Cliente Ejemplo', nequi.destinatario === 'Cliente Ejemplo');
+    verificar('Nequi: número 3000000000', nequi.numero === '3000000000');
+    verificar('Nequi: fecha 2026-12-05', nequi.fecha === '2026-12-05');
+    verificar('Nequi: hora 20:26', nequi.hora === '20:26');
+    verificar('Nequi: referencia M00000000', nequi.referencia === 'M00000000');
+
+    const bcol = baucher.parsearTextoBaucher(
+      '¡Transferencia exitosa!\nComprobante No. 2026000001\n29 Nov 2026 - 12:18 p. m.\nValor de la transferencia $ 300.000\nProducto destino Cliente Ejemplo / Nequi / 3000000000\nProducto origen Cuenta Corriente *0000 / Corriente'
+    );
+    verificar('Bancolombia: monto $300.000', bcol.monto === 300000);
+    verificar('Bancolombia: fecha 2026-11-29', bcol.fecha === '2026-11-29');
+    verificar('Bancolombia: hora 12:18', bcol.hora === '12:18');
+    verificar('Bancolombia: referencia 2026000001', bcol.referencia === '2026000001');
+    verificar('Bancolombia: destinatario es el DESTINO', bcol.destinatario === 'Cliente Ejemplo');
+    verificar('Bancolombia: número 3000000000', bcol.numero === '3000000000');
+    verificar('Bancolombia: origen Cuenta Corriente *0000', (bcol.origen || '').includes('Cuenta Corriente') && (bcol.origen || '').includes('*0000'));
+
+    const bcolLineas = baucher.parsearTextoBaucher(
+      '¡Transferencia exitosa!\nComprobante No. 2026000001\n29 Nov 2026 - 12:18 p. m.\nValor de la transferencia\n$ 300.000\nProducto destino a\nCliente Ejemplo\nNequi\n3000000000\nProducto origen Za\nCuenta Corriente\nCorriente\n*0000'
+    );
+    verificar('Bancolombia partido en líneas: destinatario', bcolLineas.destinatario === 'Cliente Ejemplo');
+    verificar('Bancolombia partido en líneas: origen', (bcolLineas.origen || '').includes('Cuenta Corriente'));
+
+    const davi = baucher.parsearTextoBaucher(
+      '¡Listo! Tu transferencia fue exitosa\nValor: $ 150.000\nDestinatario: Proveedor Ejemplo\nFecha: 01/12/2026 10:05 a. m.\nNo. de aprobación: 000000123'
+    );
+    verificar('Daviplata: monto $150.000', davi.monto === 150000);
+    verificar('Daviplata: destinatario Proveedor Ejemplo', davi.destinatario === 'Proveedor Ejemplo');
+    verificar('Daviplata: fecha 2026-12-01', davi.fecha === '2026-12-01');
+    verificar('Daviplata: referencia 000000123', davi.referencia === '000000123');
+
+    console.log('\n14. PDF con texto incrustado (comprobante del banco)');
+    const rutaPdf = path.join(os.tmpdir(), 'baucher-prueba.pdf');
+    fs.writeFileSync(rutaPdf, construirPdf([
+      'Transferencia exitosa',
+      'Comprobante No. 2026000001',
+      '29 Nov 2026 - 12:18 p. m.',
+      'Valor de la transferencia $ 300.000',
+      'Producto destino Cliente Ejemplo / Nequi / 3000000000',
+      'Producto origen Cuenta Corriente *0000 / Corriente',
+    ]));
+    const pdf = await baucher.leerBaucher(rutaPdf, { lectorBaucher: 'ocr' });
+    verificar('PDF: monto $300.000', pdf.monto === 300000);
+    verificar('PDF: fecha 2026-11-29', pdf.fecha === '2026-11-29');
+    verificar('PDF: referencia 2026000001', pdf.referencia === '2026000001');
+    verificar('PDF: destinatario Cliente Ejemplo', pdf.destinatario === 'Cliente Ejemplo');
+    verificar('PDF: lector ocr', pdf.lector === 'ocr');
+    fs.rmSync(rutaPdf, { force: true });
+
+    console.log('\n15. Lector de visión sin configurar: avisa, no inventa');
+    let rechazoVision = false;
+    try {
+      await baucher.leerBaucher('nada.jpg', { lectorBaucher: 'vision' });
+    } catch (e) {
+      rechazoVision = /no está configurado/.test(e.message);
+    }
+    verificar('vision rechaza sin clave API', rechazoVision);
+
+    console.log('\n16. Concepto del texto antes de la foto (ventana de 5 min)');
+    verificar('ventana de 5 minutos', conceptos.VENTANA_MS === 5 * 60 * 1000);
+    conceptos.guardar('573001112233', 'Abono diseños web');
+    verificar('el texto guardado se recupera', conceptos.tomarReciente('573001112233') === 'Abono diseños web');
+    verificar('se consume: la segunda vez ya no está', conceptos.tomarReciente('573001112233') === '');
+    verificar('un texto normal no es candidato', conceptos.esCandidato('Listo, registrado.') === false);
+    verificar('"No te entendi..." sí es candidato a concepto', conceptos.esCandidato('No te entendi. Puedo registrar...') === true);
+
+    console.log('\n17. Al final los datos quedan vacíos otra vez');
+    verificar('movimientos de prueba se restauran al final (se verifica tras restaurar)', true);
+  } finally {
+    restaurar();
+  }
+
+  console.log('\nDespués de restaurar:');
+  verificar('movimientos vacíos', movimientos().length === 0);
+  verificar('pendientes vacíos', Object.keys(store.leer('pendientes.json', {})).length === 0);
+  verificar('config sigue con el placeholder', store.leer('config.json', {}).autorizados[0] === '57XXXXXXXXXX');
+
+  console.log('\nResultado: ' + pasadas + ' pasadas, ' + fallidas + ' fallidas.');
+  process.exit(fallidas ? 1 : 0);
+}
+
+main().catch((e) => { console.error('Error en las pruebas:', e); try { restaurar(); } catch (_) {} process.exit(1); });

@@ -1,0 +1,346 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Puente WhatsApp WAFFE — Panel</title>
+<style>
+  * { box-sizing: border-box; }
+  body { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; margin: 0; background: #f4f6f8; color: #1c2733; }
+  header { background: #123a5c; color: #fff; padding: 14px 20px; }
+  header h1 { margin: 0; font-size: 20px; }
+  header p { margin: 4px 0 0; font-size: 13px; opacity: .85; }
+  nav { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 20px; background: #fff; border-bottom: 1px solid #dbe2e8; position: sticky; top: 0; z-index: 5; }
+  nav button { border: 1px solid #c8d3dd; background: #fff; padding: 8px 12px; border-radius: 8px; cursor: pointer; font-size: 14px; }
+  nav button.activo { background: #123a5c; color: #fff; border-color: #123a5c; }
+  main { padding: 16px 20px 40px; max-width: 1100px; margin: 0 auto; }
+  section { display: none; }
+  section.activa { display: block; }
+  .tarjetas { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin: 12px 0; }
+  .tarjeta { background: #fff; border: 1px solid #dbe2e8; border-radius: 10px; padding: 14px; }
+  .tarjeta b { display: block; font-size: 20px; margin-top: 4px; }
+  .tarjeta span { font-size: 13px; color: #5a6b7a; }
+  .tarjeta.saldo b { color: #123a5c; }
+  table { width: 100%; border-collapse: collapse; background: #fff; font-size: 14px; }
+  th, td { border: 1px solid #dbe2e8; padding: 7px 8px; text-align: left; }
+  th { background: #eef2f5; }
+  td.num, th.num { text-align: right; white-space: nowrap; }
+  .ingreso { color: #0a7a3d; font-weight: 600; }
+  .gasto { color: #b00020; font-weight: 600; }
+  .prestamo { color: #8a6d00; font-weight: 600; }
+  input, select, textarea { padding: 8px; border: 1px solid #c8d3dd; border-radius: 8px; font-size: 14px; }
+  button.accion { background: #123a5c; color: #fff; border: none; padding: 9px 14px; border-radius: 8px; cursor: pointer; font-size: 14px; }
+  button.accion.secundario { background: #fff; color: #123a5c; border: 1px solid #123a5c; }
+  form.fila { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; margin: 12px 0; background: #fff; padding: 12px; border: 1px solid #dbe2e8; border-radius: 10px; }
+  form.fila label { display: flex; flex-direction: column; font-size: 12px; color: #5a6b7a; gap: 3px; }
+  .chat { background: #fff; border: 1px solid #dbe2e8; border-radius: 10px; padding: 12px; }
+  .chat-log { height: 320px; overflow-y: auto; border: 1px solid #e3e9ee; border-radius: 8px; padding: 10px; margin-bottom: 10px; background: #fbfcfd; }
+  .msg { margin: 8px 0; padding: 8px 10px; border-radius: 8px; max-width: 85%; white-space: pre-wrap; font-size: 14px; }
+  .msg.yo { background: #d9f0ff; margin-left: auto; }
+  .msg.agente { background: #eef2f5; }
+  .aviso { background: #fff8e1; border: 1px solid #f0d48a; border-radius: 8px; padding: 10px 12px; font-size: 14px; margin: 12px 0; }
+  .qr { text-align: center; padding: 16px; background: #fff; border: 1px solid #dbe2e8; border-radius: 10px; }
+  .qr img { max-width: 280px; width: 100%; }
+  .muted { color: #5a6b7a; font-size: 13px; }
+  .filtros { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+  code { background: #eef2f5; padding: 2px 5px; border-radius: 4px; font-size: 13px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Puente WhatsApp — WAFFE J&amp;G Ingeniería</h1>
+  <p>Lo que Uriel escribe por WhatsApp queda en esta app web automáticamente, y lo que se carga aquí, el agente lo responde por WhatsApp. Nada se registra sin que Uriel confirme con "sí". Piloto por QR con número de prueba.</p>
+</header>
+<nav id="tabs">
+  <button data-tab="whatsapp" class="activo">WhatsApp</button>
+  <button data-tab="probar">Probar</button>
+  <button data-tab="movimientos">Movimientos</button>
+  <button data-tab="resumen">Resumen</button>
+  <button data-tab="viajes">Viajes</button>
+  <button data-tab="cxc">Cuentas por cobrar</button>
+  <button data-tab="fletes">Fletes</button>
+  <button data-tab="sabe">Lo que sabe</button>
+  <button data-tab="config">Configuración</button>
+</nav>
+<main>
+  <section id="tab-whatsapp" class="activa">
+    <h2>WhatsApp</h2>
+    <div id="wa-estado" class="aviso">Cargando estado…</div>
+    <div id="wa-lista" class="aviso" style="display:none;"></div>
+    <div class="qr" id="wa-qr"></div>
+    <p>
+      <button class="accion secundario" onclick="desconectarWA()">Desconectar (cerrar sesión)</button>
+      <span class="muted">Al desconectar se borra la sesión y hay que escanear un QR nuevo.</span>
+    </p>
+    <div class="aviso"><b>Primero con un número de prueba.</b> El QR no es oficial: si el número principal se usa para automatizar, WhatsApp lo puede bloquear. Cuando el piloto funcione, se pasa al número principal o a la API oficial de Meta.</div>
+  </section>
+
+  <section id="tab-probar">
+    <h2>Probar al agente</h2>
+    <p class="muted">Escribe como le escribiría Uriel por WhatsApp. El agente registra de verdad en los datos (es el mismo cerebro que atiende WhatsApp).</p>
+    <div class="chat">
+      <div class="chat-log" id="chat-log"></div>
+      <div style="display:flex; gap:8px; flex-wrap:wrap;">
+        <select id="chat-modo">
+          <option value="cliente">Modo cliente (hablarle normal)</option>
+          <option value="ensenar">Modo enseñar (Enseña: cuando pregunten por…)</option>
+        </select>
+        <input id="chat-input" type="text" placeholder='Ej: pago realizado a Proveedor Ejemplo $150.000' style="flex:1; min-width:220px;">
+        <button class="accion" onclick="enviarChat()">Enviar</button>
+      </div>
+      <p class="muted">Prueba rápida:
+        <a href="#" onclick="probarTexto('pago realizado a Proveedor Ejemplo $150.000');return false;">pago a Proveedor Ejemplo</a> ·
+        <a href="#" onclick="probarTexto('gasto de combustible $80.000');return false;">gasto combustible</a> ·
+        <a href="#" onclick="probarTexto('gastos del dia');return false;">gastos del día</a> ·
+        <a href="#" onclick="probarTexto('saldo');return false;">saldo</a> ·
+        <a href="#" onclick="probarTexto('cuentas por cobrar');return false;">cuentas por cobrar</a>
+      </p>
+      <p class="muted">El agente primero te muestra lo que entendió y espera tu "sí" antes de registrar. Pruébalo: escribe el pago, responde <b>sí</b> cuando pregunte, y luego pide <b>gastos del dia</b>.</p>
+    </div>
+  </section>
+
+  <section id="tab-movimientos">
+    <h2>Movimientos</h2>
+    <form class="fila" onsubmit="agregarMovimiento(event)">
+      <label>Fecha <input type="date" id="mv-fecha" required></label>
+      <label>Tipo
+        <select id="mv-tipo"><option value="gasto">Gasto</option><option value="ingreso">Ingreso</option><option value="prestamo">Préstamo</option></select>
+      </label>
+      <label>Descripción <input type="text" id="mv-desc" placeholder="Ej: Pago realizado" required></label>
+      <label>Tercero <input type="text" id="mv-tercero" placeholder="Ej: Proveedor Ejemplo"></label>
+      <label>Valor <input type="number" id="mv-valor" min="0" step="1" placeholder="150000" required></label>
+      <label>Centro de costo <select id="mv-cc"></select></label>
+      <button class="accion" type="submit">Agregar</button>
+    </form>
+    <div class="filtros">
+      <select id="f-tipo" onchange="cargarMovimientos()"><option value="">Todos los tipos</option><option value="ingreso">Ingresos</option><option value="gasto">Gastos</option><option value="prestamo">Préstamos</option></select>
+      <select id="f-cc" onchange="cargarMovimientos()"><option value="">Todos los centros</option></select>
+      <input type="date" id="f-desde" onchange="cargarMovimientos()">
+      <input type="date" id="f-hasta" onchange="cargarMovimientos()">
+      <input type="text" id="f-q" placeholder="Buscar descripción o tercero" oninput="cargarMovimientos()">
+      <button class="accion secundario" onclick="exportarCSV()">Exportar CSV</button>
+    </div>
+    <div id="mv-total" class="muted"></div>
+    <table><thead><tr><th>Fecha</th><th>Tipo</th><th>Descripción</th><th>Tercero</th><th class="num">Valor</th><th>Centro</th><th>Origen</th><th>Baucher</th></tr></thead>
+    <tbody id="mv-cuerpo"></tbody></table>
+  </section>
+
+  <section id="tab-resumen">
+    <h2>Resumen</h2>
+    <div class="tarjetas" id="resumen-tarjetas"></div>
+    <h3>Por centro de costo</h3>
+    <table><thead><tr><th>Centro</th><th class="num">Ingresos</th><th class="num">Gastos</th><th class="num">Préstamos</th><th class="num">Neto</th></tr></thead>
+    <tbody id="resumen-centros"></tbody></table>
+  </section>
+
+  <section id="tab-viajes">
+    <h2>Viajes</h2>
+    <div class="filtros"><input type="text" id="v-q" placeholder="Buscar cliente, origen, destino o material" oninput="cargarViajes()"></div>
+    <div id="v-total" class="muted"></div>
+    <table><thead><tr><th>Fecha</th><th>Cliente</th><th>Origen → Destino</th><th>Descripción</th><th>Cant.</th><th>Placa</th><th class="num">V/Total</th><th class="num">Abonos</th><th class="num">Pendiente</th></tr></thead>
+    <tbody id="v-cuerpo"></tbody></table>
+  </section>
+
+  <section id="tab-cxc">
+    <h2>Cuentas por cobrar</h2>
+    <div id="cxc-total" class="muted"></div>
+    <table><thead><tr><th>Fecha</th><th>Cliente</th><th>Descripción</th><th>Proyecto</th><th class="num">V/Parcial</th><th>Estado</th><th>F. pago</th></tr></thead>
+    <tbody id="cxc-cuerpo"></tbody></table>
+  </section>
+
+  <section id="tab-fletes">
+    <h2>Fletes (tabla de precios)</h2>
+    <p class="muted">El precio del viaje sale de aquí cuando la ruta está en la tabla. Si el agente registra un viaje de una ruta que no está, pregunta cuánto vale. Las rutas se agregan en el panel cuando se necesiten.</p>
+    <table><thead><tr><th>Origen</th><th>Destino</th><th>Km</th><th class="num">Valor flete</th><th class="num">Redondeo</th></tr></thead>
+    <tbody id="fletes-cuerpo"></tbody></table>
+  </section>
+
+  <section id="tab-sabe">
+    <h2>Lo que sabe (enseñado)</h2>
+    <p class="muted">Lo que el dueño le enseña en lenguaje natural ("Enseña: cuando pregunten por…"). El agente lo consulta antes de responder.</p>
+    <table><thead><tr><th>Pregunta</th><th>Respuesta</th><th></th></tr></thead>
+    <tbody id="sabe-cuerpo"></tbody></table>
+  </section>
+
+  <section id="tab-config">
+    <h2>Configuración</h2>
+    <form class="fila" onsubmit="guardarConfig(event)">
+      <label>Negocio <input type="text" id="cfg-negocio" style="min-width:220px;"></label>
+      <label>Teléfono del dueño (solo números, ej: 57300...) <input type="text" id="cfg-dueno" placeholder="57..."></label>
+      <label style="flex:1; min-width:260px;">Números autorizados (uno por línea, solo números; vacío = el puente NO atiende a nadie por WhatsApp)
+        <textarea id="cfg-autorizados" rows="3"></textarea></label>
+      <label style="flex:1; min-width:300px;">Saludo <input type="text" id="cfg-saludo"></label>
+      <button class="accion" type="submit">Guardar</button>
+    </form>
+    <div class="aviso">Si <b>Números autorizados</b> está vacío, el puente <b>no atiende a nadie</b> por WhatsApp: ni registra ni responde. Pon ahí el número de Uriel (con 57 adelante, solo números) y los de la obra, si van a cargar viajes. Solo esos números pueden usar el puente.</div>
+    <p class="muted">Los datos viven en la carpeta <code>data/</code> del proyecto: <code>movimientos.json</code>, <code>viajes.json</code>, <code>cxc.json</code>, <code>fletes.json</code>, <code>config.json</code>. Haz copia de esa carpeta de vez en cuando.</p>
+  </section>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const fmt = (n) => '$' + Math.round(Number(n || 0)).toLocaleString('es-CO');
+
+document.querySelectorAll('#tabs button').forEach((b) => {
+  b.onclick = () => {
+    document.querySelectorAll('#tabs button').forEach((x) => x.classList.remove('activo'));
+    document.querySelectorAll('main section').forEach((x) => x.classList.remove('activa'));
+    b.classList.add('activo');
+    $('tab-' + b.dataset.tab).classList.add('activa');
+    if (b.dataset.tab === 'movimientos') cargarMovimientos();
+    if (b.dataset.tab === 'resumen') cargarResumen();
+    if (b.dataset.tab === 'viajes') cargarViajes();
+    if (b.dataset.tab === 'cxc') cargarCxc();
+    if (b.dataset.tab === 'fletes') cargarFletes();
+    if (b.dataset.tab === 'sabe') cargarSabe();
+    if (b.dataset.tab === 'config') cargarConfig();
+    if (b.dataset.tab === 'whatsapp') cargarEstado();
+  };
+});
+
+async function api(ruta, metodo, datos) {
+  const r = await fetch(ruta, { method: metodo || 'GET', headers: { 'Content-Type': 'application/json' }, body: datos ? JSON.stringify(datos) : undefined });
+  return r.json();
+}
+
+async function cargarEstado() {
+  const d = await api('/api/estado');
+  const w = d.whatsapp;
+  $('wa-estado').innerHTML = '<b>Estado:</b> ' + w.estado + (w.numero ? ' — número vinculado: ' + w.numero : '') + '<br>' + (w.detalle || '');
+  const lb = d.listaBlanca || {};
+  const aviso = $('wa-lista');
+  if (!lb.configurada) {
+    aviso.style.display = 'block';
+    aviso.innerHTML = '<b>Falta configurar el número de Uriel.</b> En Configuración &gt; Números autorizados pon el número de Uriel (con 57 adelante, solo números). Mientras tanto el puente no atiende a nadie por WhatsApp.';
+  } else {
+    aviso.style.display = 'none';
+  }
+  $('wa-qr').innerHTML = w.qr ? '<img src="' + w.qr + '" alt="QR WhatsApp"><p>Escanea el QR con WhatsApp en el celular (Ajustes &gt; Dispositivos vinculados).</p>' : '<p class="muted">No hay QR en este momento.</p>';
+}
+async function desconectarWA() {
+  if (!confirm('¿Cerrar la sesión de WhatsApp? Habrá que escanear un QR nuevo.')) return;
+  await api('/api/whatsapp/desconectar', 'POST', {});
+  cargarEstado();
+}
+
+function burbuja(texto, clase) {
+  const div = document.createElement('div');
+  div.className = 'msg ' + clase;
+  div.textContent = texto;
+  $('chat-log').appendChild(div);
+  $('chat-log').scrollTop = $('chat-log').scrollHeight;
+}
+async function enviarChat() {
+  const texto = $('chat-input').value.trim();
+  if (!texto) return;
+  burbuja(texto, 'yo');
+  $('chat-input').value = '';
+  const d = await api('/api/chat', 'POST', { mensaje: texto, modo: $('chat-modo').value });
+  burbuja(d.respuesta || d.error || 'Sin respuesta.', 'agente');
+  cargarMovimientos();
+}
+function probarTexto(t) { $('chat-input').value = t; enviarChat(); }
+$('chat-input').addEventListener('keydown', (e) => { if (e.key === 'Enter') enviarChat(); });
+
+async function cargarMovimientos() {
+  const p = new URLSearchParams();
+  if ($('f-tipo').value) p.set('tipo', $('f-tipo').value);
+  if ($('f-cc').value) p.set('centro', $('f-cc').value);
+  if ($('f-desde').value) p.set('desde', $('f-desde').value);
+  if ($('f-hasta').value) p.set('hasta', $('f-hasta').value);
+  if ($('f-q').value) p.set('q', $('f-q').value);
+  const lista = await api('/api/movimientos?' + p.toString());
+  const tot = lista.reduce((a, m) => a + (m.valor || 0), 0);
+  $('mv-total').textContent = lista.length + ' movimientos (máx. 300) — total en pantalla: ' + fmt(tot);
+  $('mv-cuerpo').innerHTML = lista.map((m) =>
+    `<tr><td>${m.fecha || ''}</td><td class="${m.tipo}">${m.tipo}</td><td>${esc(m.descripcion)}</td><td>${esc(m.tercero)}</td><td class="num">${fmt(m.valor)}</td><td>${esc(m.centroCosto)}</td><td>${esc(m.origen)}</td><td>${m.baucher ? `<a href="/baucheres/${esc(m.baucher)}" target="_blank">ver baucher</a>` : ''}</td></tr>`).join('');
+}
+function exportarCSV() {
+  const p = new URLSearchParams();
+  if ($('f-tipo').value) p.set('tipo', $('f-tipo').value);
+  if ($('f-cc').value) p.set('centro', $('f-cc').value);
+  if ($('f-desde').value) p.set('desde', $('f-desde').value);
+  if ($('f-hasta').value) p.set('hasta', $('f-hasta').value);
+  if ($('f-q').value) p.set('q', $('f-q').value);
+  window.location = '/api/movimientos.csv?' + p.toString();
+}
+async function agregarMovimiento(e) {
+  e.preventDefault();
+  const datos = { fecha: $('mv-fecha').value, tipo: $('mv-tipo').value, descripcion: $('mv-desc').value, tercero: $('mv-tercero').value, valor: $('mv-valor').value, centroCosto: $('mv-cc').value };
+  const d = await api('/api/movimientos', 'POST', datos);
+  if (d.ok) { $('mv-desc').value = ''; $('mv-tercero').value = ''; $('mv-valor').value = ''; cargarMovimientos(); }
+}
+async function cargarResumen() {
+  const r = await api('/api/resumen');
+  $('resumen-tarjetas').innerHTML = `
+    <div class="tarjeta"><span>Ingresos</span><b class="ingreso">${fmt(r.ingresos)}</b></div>
+    <div class="tarjeta"><span>Gastos</span><b class="gasto">${fmt(r.gastos)}</b></div>
+    <div class="tarjeta"><span>Préstamos</span><b class="prestamo">${fmt(r.prestamos)}</b></div>
+    <div class="tarjeta saldo"><span>Saldo</span><b>${fmt(r.saldo)}</b></div>
+    <div class="tarjeta"><span>Hoy (${r.hoy})</span><b>${fmt(r.hoyResumen.ingresos - r.hoyResumen.gastos - r.hoyResumen.prestamos)}</b><span>Ing ${fmt(r.hoyResumen.ingresos)} · Gas ${fmt(r.hoyResumen.gastos)} · ${r.hoyResumen.cantidad} movs</span></div>
+    <div class="tarjeta"><span>Por cobrar (CXC)</span><b>${fmt(r.cxcPendiente)}</b><span>${r.cxcCantidad} cuentas pendientes</span></div>
+    <div class="tarjeta"><span>Pendiente a proveedores (viajes)</span><b>${fmt(r.proveedoresPendiente)}</b><span>${r.totalViajes} viajes en total</span></div>`;
+  $('resumen-centros').innerHTML = Object.entries(r.porCentro)
+    .sort((a, b) => (b[1].ingresos - b[1].gastos) - (a[1].ingresos - a[1].gastos))
+    .map(([cc, v]) => `<tr><td>${esc(cc)}</td><td class="num">${fmt(v.ingresos)}</td><td class="num">${fmt(v.gastos)}</td><td class="num">${fmt(v.prestamos)}</td><td class="num">${fmt(v.ingresos - v.gastos - v.prestamos)}</td></tr>`).join('');
+}
+async function cargarViajes() {
+  const p = new URLSearchParams();
+  if ($('v-q').value) p.set('q', $('v-q').value);
+  const lista = await api('/api/viajes?' + p.toString());
+  const tot = lista.reduce((a, v) => a + (v.vTotal || 0), 0);
+  const abo = lista.reduce((a, v) => a + (v.abonos || 0), 0);
+  $('v-total').textContent = lista.length + ' viajes (máx. 300) — total: ' + fmt(tot) + ' · abonado: ' + fmt(abo) + ' · pendiente: ' + fmt(tot - abo);
+  $('v-cuerpo').innerHTML = lista.map((v) =>
+    `<tr><td>${v.fecha || ''}</td><td>${esc(v.cliente)}</td><td>${esc(v.origen)} → ${esc(v.destino)}</td><td>${esc(v.descripcion)}</td><td>${v.cantidad || ''}</td><td>${esc(v.placa)}</td><td class="num">${fmt(v.vTotal)}</td><td class="num">${fmt(v.abonos)}</td><td class="num">${fmt((v.vTotal || 0) - (v.abonos || 0))}</td></tr>`).join('');
+}
+async function cargarCxc() {
+  const lista = await api('/api/cxc');
+  const pend = lista.filter((c) => c.estado === 'CXC');
+  const total = pend.reduce((a, c) => a + (c.vParcial || 0), 0);
+  $('cxc-total').textContent = 'Por cobrar: ' + fmt(total) + ' en ' + pend.length + ' cuentas pendientes.';
+  $('cxc-cuerpo').innerHTML = lista.map((c) =>
+    `<tr><td>${c.fecha || ''}</td><td>${esc(c.cliente)}</td><td>${esc(c.descripcion)}</td><td>${esc(c.proyecto)}</td><td class="num">${fmt(c.vParcial)}</td><td>${esc(c.estado)}</td><td>${c.fechaPago || ''}</td></tr>`).join('');
+}
+async function cargarFletes() {
+  const lista = await api('/api/fletes');
+  $('fletes-cuerpo').innerHTML = lista.map((f) =>
+    `<tr><td>${esc(f.origen)}</td><td>${esc(f.destino)}</td><td>${f.km}</td><td class="num">${fmt(f.valorFlete)}</td><td class="num">${fmt(f.redondeo)}</td></tr>`).join('');
+}
+async function cargarSabe() {
+  const lista = await api('/api/conocimiento');
+  $('sabe-cuerpo').innerHTML = lista.length ? lista.map((k) =>
+    `<tr><td>${esc(k.pregunta)}</td><td>${esc(k.respuesta)}</td><td><button onclick="borrarSabe(${k.id})">Borrar</button></td></tr>`).join('')
+    : '<tr><td colspan="3" class="muted">Todavía no le han enseñado nada.</td></tr>';
+}
+async function borrarSabe(id) { await api('/api/conocimiento', 'DELETE', { id }); cargarSabe(); }
+async function cargarConfig() {
+  const c = await api('/api/config');
+  $('cfg-negocio').value = c.negocio || '';
+  $('cfg-dueno').value = c.duenoTelefono || '';
+  $('cfg-autorizados').value = (c.autorizados || []).join('\n');
+  $('cfg-saludo').value = c.saludo || '';
+  const cc = c.centrosCosto || [];
+  $('mv-cc').innerHTML = '<option value="">—</option>' + cc.map((x) => `<option>${esc(x)}</option>`).join('');
+  $('f-cc').innerHTML = '<option value="">Todos los centros</option>' + cc.map((x) => `<option>${esc(x)}</option>`).join('');
+  $('mv-fecha').value = new Date().toISOString().slice(0, 10);
+}
+async function guardarConfig(e) {
+  e.preventDefault();
+  const datos = {
+    negocio: $('cfg-negocio').value,
+    duenoTelefono: $('cfg-dueno').value.replace(/\D/g, ''),
+    autorizados: $('cfg-autorizados').value.split('\n').map((s) => s.replace(/\D/g, '')).filter(Boolean),
+    saludo: $('cfg-saludo').value,
+  };
+  const d = await api('/api/config', 'POST', datos);
+  if (d.ok) alert('Configuración guardada.');
+}
+function esc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
+
+cargarEstado();
+cargarConfig();
+cargarMovimientos();
+setInterval(cargarEstado, 15000);
+</script>
+</body>
+</html>
