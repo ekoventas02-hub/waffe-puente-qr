@@ -28,6 +28,12 @@ const agent = require('./cerebro');
 const listaBlanca = require('./listaBlanca');
 const baucher = require('./baucher');
 const conceptos = require('./conceptos');
+const sync = require('./sync'); // envío de registros al panel web (api/bridge.php)
+
+// La clave del puente NUNCA se devuelve por el API: en GET /api/config
+// se muestra tapada con estos puntos. Al guardar, si viene este mismo
+// valor se ignora (queda la clave que ya estaba).
+const MASCARA_CLAVE = '••••••••';
 
 // Logger silencioso para Baileys (pino viene con Baileys). Si no
 // estuviera, se usa un objeto que no hace nada pero no rompe.
@@ -353,6 +359,8 @@ const servidor = http.createServer(async (req, res) => {
         configurada: listaBlanca.configurada(config),
         cantidad: listaBlanca.listaLimpia(config).length,
       },
+      // Sincronización con el panel web (la clave nunca sale por aquí).
+      sync: sync.estado(),
     });
     return;
   }
@@ -405,18 +413,34 @@ const servidor = http.createServer(async (req, res) => {
   // Configuracion
   if (ruta === '/api/config') {
     if (req.method === 'GET') {
-      responderJSON(res, 200, store.leer('config.json', {}));
+      const cfg = store.leer('config.json', {});
+      // La clave del puente se devuelve tapada (ver MASCARA_CLAVE).
+      if (cfg.appBridgeKey) cfg.appBridgeKey = MASCARA_CLAVE;
+      responderJSON(res, 200, cfg);
       return;
     }
     if (req.method === 'POST') {
       const datos = await leerCuerpo(req);
+      // Si viene la máscara, es que no se cambió la clave: se ignora.
+      if (datos.appBridgeKey === MASCARA_CLAVE) delete datos.appBridgeKey;
+      if (typeof datos.appUrl === 'string') datos.appUrl = datos.appUrl.trim().replace(/\/+$/, '');
       const actual = store.leer('config.json', {});
       const nuevo = Object.assign({}, actual, datos);
       if (datos.cerebro) nuevo.cerebro = Object.assign({}, actual.cerebro || {}, datos.cerebro);
       store.guardar('config.json', nuevo);
-      responderJSON(res, 200, { ok: true, config: nuevo });
+      // La respuesta también lleva la clave tapada (el panel es público).
+      const resp = Object.assign({}, nuevo);
+      if (resp.appBridgeKey) resp.appBridgeKey = MASCARA_CLAVE;
+      responderJSON(res, 200, { ok: true, config: resp });
       return;
     }
+  }
+
+  // Reintentar el envío al panel web de los registros no sincronizados
+  if (req.method === 'POST' && ruta === '/api/sync/reintentar') {
+    const r = await sync.reintentarPendientes();
+    responderJSON(res, 200, { ok: true, sync: r, estado: sync.estado() });
+    return;
   }
 
   // Movimientos (la base maestra)
@@ -585,5 +609,10 @@ const servidor = http.createServer(async (req, res) => {
 servidor.listen(PUERTO, '0.0.0.0', () => {
   console.log(`Agente de WAFFE corriendo en http://localhost:${PUERTO}`);
   console.log('Abre el panel en el navegador para ver el QR de WhatsApp.');
+  // Reintento de arranque: registros de WhatsApp que no llegaron al
+  // panel web (sin duplicar los ya marcados como sincronizados).
+  sync.reintentarPendientes()
+    .then((r) => { if (r.intentos > 0) console.log(`Sincronización con el panel: ${r.ok} enviados, ${r.fallidos} fallidos de ${r.intentos} pendientes.`); })
+    .catch((e) => console.error('Error en el reintento de sincronización:', e.message));
   iniciarWhatsApp();
 });

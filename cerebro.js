@@ -35,6 +35,7 @@
 // internet y sin claves. Las fechas usan America/Bogota.
 
 const store = require('./store');
+const sync = require('./sync'); // envío al panel web (api/bridge.php) tras el "sí"
 
 // ---------- Utilidades ----------
 function normalizar(texto) {
@@ -552,6 +553,9 @@ function completarRegistro(p, cliente) {
   };
   registrarMovimiento(mov);
   guardarPendiente(cliente, null);
+  // Copia al panel web (no bloquea la respuesta; si falla, el registro
+  // local queda igual y se marca el error para reintentarlo al arrancar).
+  sync.enviarMovimiento(mov, cliente);
   const etiqueta = { gasto: 'Gasto', ingreso: 'Ingreso', prestamo: 'Prestamo' }[p.tipo] || 'Movimiento';
   return `${etiqueta} registrado: ${titulo(mov.descripcion)}${mov.tercero ? ` a ${titulo(mov.tercero)}` : ''} por ${formatoPrecio(mov.valor)}, hoy ${fechaBonita(mov.fecha)}. Ya quedo en la app web.`;
 }
@@ -562,6 +566,7 @@ function completarViaje(p, cliente) {
   v.observaciones = '';
   registrarViaje(v);
   guardarPendiente(cliente, null);
+  sync.enviarViaje(v, cliente); // copia al panel web (ver completarRegistro)
   return `Viaje registrado: ${titulo(v.origen)} a ${titulo(v.destino)} (${titulo(v.descripcion || 'transporte')}), ${titulo(v.cliente)}, placa ${v.placa || 'sin placa'}, valor ${formatoPrecio(v.vTotal)}. Ya quedo en la app web.`;
 }
 
@@ -670,6 +675,7 @@ function completarBaucher(p, cliente) {
   };
   registrarMovimiento(mov);
   guardarPendiente(cliente, null);
+  sync.enviarMovimiento(mov, cliente); // copia al panel web con el baucher en base64
   const etiqueta = p.tipo === 'ingreso' ? 'Ingreso' : 'Gasto';
   return `${etiqueta} registrado: ${titulo(mov.descripcion)}${mov.tercero ? ` a ${titulo(mov.tercero)}` : ''} por ${formatoPrecio(mov.valor)}${b.referencia ? ` (ref. ${b.referencia})` : ''}. La foto del baucher quedó guardada en la app web.`;
 }
@@ -860,7 +866,7 @@ function registrarViajeDesde(mensaje, norm, cliente) {
     guardarPendiente(cliente, { tipo: 'viaje', esperando: 'cliente', viaje });
     return `Viaje ${titulo(origenTxt)} a ${titulo(destinoTxt)}, ${formatoPrecio(viaje.vTotal)}. ¿Para que cliente es?`;
   }
-  return pedirConfirmacionViaje({ viaje }, cliente);
+  return pedirConfirmacionViaje({ tipo: 'viaje', viaje }, cliente);
 }
 
 // --- Punto de entrada principal ---

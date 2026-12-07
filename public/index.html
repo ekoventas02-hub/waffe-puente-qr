@@ -170,8 +170,13 @@
       <label style="flex:1; min-width:260px;">Números autorizados (uno por línea, solo números; vacío = el puente NO atiende a nadie por WhatsApp)
         <textarea id="cfg-autorizados" rows="3"></textarea></label>
       <label style="flex:1; min-width:300px;">Saludo <input type="text" id="cfg-saludo"></label>
+      <label style="flex:1; min-width:300px;">URL del panel web (para enviarle los registros, ej: https://waffejyg.com/panel) <input type="text" id="cfg-appurl" placeholder="https://waffejyg.com/panel"></label>
+      <label style="flex:1; min-width:300px;">Clave del puente (la misma que está en el config.php del panel) <input type="password" id="cfg-appkey" placeholder="Clave larga del panel" autocomplete="off"></label>
       <button class="accion" type="submit">Guardar</button>
     </form>
+    <p id="sync-estado" class="muted"></p>
+    <p><button class="accion secundario" onclick="reintentarSync()">Reintentar envíos pendientes al panel</button></p>
+    <div class="aviso">La <b>URL del panel web</b> y la <b>clave del puente</b> hacen que cada registro confirmado por WhatsApp se copie también al panel web. Si en Railway pusiste las variables <code>APP_URL</code> y <code>BRIDGE_KEY</code>, mandan esas y lo de aquí no se usa para la clave (por eso la clave se muestra tapada). Sin URL o sin clave, los registros quedan solo en este puente y se reintentan al arrancar. Las preguntas (gastos del día, saldos, CXC) siempre se responden con los datos de aquí, no del panel.</div>
     <div class="aviso">Si <b>Números autorizados</b> está vacío, el puente <b>no atiende a nadie</b> por WhatsApp: ni registra ni responde. Pon ahí el número de Uriel (con 57 adelante, solo números) y los de la obra, si van a cargar viajes. Solo esos números pueden usar el puente.</div>
     <p class="muted">Los datos viven en la carpeta <code>data/</code> del proyecto: <code>movimientos.json</code>, <code>viajes.json</code>, <code>cxc.json</code>, <code>fletes.json</code>, <code>config.json</code>. Haz copia de esa carpeta de vez en cuando.</p>
   </section>
@@ -252,7 +257,7 @@ async function cargarMovimientos() {
   const tot = lista.reduce((a, m) => a + (m.valor || 0), 0);
   $('mv-total').textContent = lista.length + ' movimientos (máx. 300) — total en pantalla: ' + fmt(tot);
   $('mv-cuerpo').innerHTML = lista.map((m) =>
-    `<tr><td>${m.fecha || ''}</td><td class="${m.tipo}">${m.tipo}</td><td>${esc(m.descripcion)}</td><td>${esc(m.tercero)}</td><td class="num">${fmt(m.valor)}</td><td>${esc(m.centroCosto)}</td><td>${esc(m.origen)}</td><td>${m.baucher ? `<a href="/baucheres/${esc(m.baucher)}" target="_blank">ver baucher</a>` : ''}</td></tr>`).join('');
+    `<tr><td>${m.fecha || ''}</td><td class="${m.tipo}">${m.tipo}</td><td>${esc(m.descripcion)}</td><td>${esc(m.tercero)}</td><td class="num">${fmt(m.valor)}</td><td>${esc(m.centroCosto)}</td><td>${esc(m.origen)}${syncBadge(m.appSync)}</td><td>${m.baucher ? `<a href="/baucheres/${esc(m.baucher)}" target="_blank">ver baucher</a>` : ''}</td></tr>`).join('');
 }
 function exportarCSV() {
   const p = new URLSearchParams();
@@ -291,7 +296,7 @@ async function cargarViajes() {
   const abo = lista.reduce((a, v) => a + (v.abonos || 0), 0);
   $('v-total').textContent = lista.length + ' viajes (máx. 300) — total: ' + fmt(tot) + ' · abonado: ' + fmt(abo) + ' · pendiente: ' + fmt(tot - abo);
   $('v-cuerpo').innerHTML = lista.map((v) =>
-    `<tr><td>${v.fecha || ''}</td><td>${esc(v.cliente)}</td><td>${esc(v.origen)} → ${esc(v.destino)}</td><td>${esc(v.descripcion)}</td><td>${v.cantidad || ''}</td><td>${esc(v.placa)}</td><td class="num">${fmt(v.vTotal)}</td><td class="num">${fmt(v.abonos)}</td><td class="num">${fmt((v.vTotal || 0) - (v.abonos || 0))}</td></tr>`).join('');
+    `<tr><td>${v.fecha || ''}</td><td>${esc(v.cliente)}</td><td>${esc(v.origen)} → ${esc(v.destino)}</td><td>${esc(v.descripcion)}${syncBadge(v.appSync)}</td><td>${v.cantidad || ''}</td><td>${esc(v.placa)}</td><td class="num">${fmt(v.vTotal)}</td><td class="num">${fmt(v.abonos)}</td><td class="num">${fmt((v.vTotal || 0) - (v.abonos || 0))}</td></tr>`).join('');
 }
 async function cargarCxc() {
   const lista = await api('/api/cxc');
@@ -319,10 +324,28 @@ async function cargarConfig() {
   $('cfg-dueno').value = c.duenoTelefono || '';
   $('cfg-autorizados').value = (c.autorizados || []).join('\n');
   $('cfg-saludo').value = c.saludo || '';
+  $('cfg-appurl').value = c.appUrl || '';
+  $('cfg-appkey').value = c.appBridgeKey || '';
   const cc = c.centrosCosto || [];
   $('mv-cc').innerHTML = '<option value="">—</option>' + cc.map((x) => `<option>${esc(x)}</option>`).join('');
   $('f-cc').innerHTML = '<option value="">Todos los centros</option>' + cc.map((x) => `<option>${esc(x)}</option>`).join('');
   $('mv-fecha').value = new Date().toISOString().slice(0, 10);
+  const e = await api('/api/estado');
+  const s = e.sync || {};
+  $('sync-estado').innerHTML = s.configurada
+    ? 'Panel web: <b>conectado</b> (' + esc(s.appUrl || '') + ', desde ' + (s.origen === 'env' ? 'variables de Railway' : 'este formulario') + ') — ' + (s.pendientes || 0) + ' registro(s) pendientes de enviar.'
+    : 'Panel web: <b>sin configurar</b> — los registros quedan solo en este puente. Pon la URL y la clave arriba, o las variables APP_URL y BRIDGE_KEY en Railway.';
+}
+async function reintentarSync() {
+  const d = await api('/api/sync/reintentar', 'POST', {});
+  if (d.ok) alert('Reintento: ' + (d.sync.ok || 0) + ' enviados, ' + (d.sync.fallidos || 0) + ' fallidos de ' + (d.sync.intentos || 0) + ' pendientes.');
+  cargarConfig();
+  cargarMovimientos();
+}
+function syncBadge(s) {
+  if (!s) return '';
+  if (s.estado === 'ok') return ' ✓ panel';
+  return ' ⚠ sin enviar' + (s.error ? ' (' + esc(s.error) + ')' : '');
 }
 async function guardarConfig(e) {
   e.preventDefault();
@@ -331,6 +354,8 @@ async function guardarConfig(e) {
     duenoTelefono: $('cfg-dueno').value.replace(/\D/g, ''),
     autorizados: $('cfg-autorizados').value.split('\n').map((s) => s.replace(/\D/g, '')).filter(Boolean),
     saludo: $('cfg-saludo').value,
+    appUrl: $('cfg-appurl').value.trim().replace(/\/+$/, ''),
+    appBridgeKey: $('cfg-appkey').value,
   };
   const d = await api('/api/config', 'POST', datos);
   if (d.ok) alert('Configuración guardada.');

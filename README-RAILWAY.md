@@ -17,7 +17,10 @@ del Volumen (`DATA_DIR`).
    con este código. Railway detecta Node solo y corre `npm install`.
 2. En el servicio, pestaña **Variables**, agrega:
    - `DATA_DIR` = `/data`
+   - `APP_URL` = `https://waffejyg.com/panel` (la URL del panel web; sin `/` al final)
+   - `BRIDGE_KEY` = la misma clave que está en el `config.php` del panel (`bridge_key`). Si el panel todavía tiene la de ejemplo (`CAMBIAR_CLAVE_LARGA_ALEATORIA`), el API responde 500 y nada se sincroniza: primero hay que poner una clave real en el panel.
    - (El `PORT` lo pone Railway solo, no lo agregues.)
+   Sin `APP_URL` o sin `BRIDGE_KEY`, el puente funciona igual pero los registros quedan solo en el puente (se pueden poner también en la pestaña Configuración del panel, campos "URL del panel web" y "Clave del puente"; mandan las variables si existen).
 3. En el servicio, pestaña **Volumes → New Volume**, monto en `/data`.
    Ahí vive la sesión de WhatsApp (`auth/`) y los datos (`data/`). Sin
    volumen, cada reinicio pierde el login y toca escanear el QR de nuevo.

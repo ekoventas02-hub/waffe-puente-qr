@@ -285,7 +285,23 @@ async function main() {
     verificar('un texto normal no es candidato', conceptos.esCandidato('Listo, registrado.') === false);
     verificar('"No te entendi..." sí es candidato a concepto', conceptos.esCandidato('No te entendi. Puedo registrar...') === true);
 
-    console.log('\n17. Al final los datos quedan vacíos otra vez');
+    console.log('\n17. Viaje completo en un solo mensaje: se registra VIAJE, no movimiento de $0');
+    const movAntesViaje = movimientos().length;
+    const viajesAntes = store.leer('viajes.json', []).length;
+    r = decir(cliente, 'viaje de Matanzas a Planta para Concretos PYS recebo $330.000');
+    verificar('la tarjeta muestra Viaje, no Movimiento $0', contiene(r, 'Viaje') && !contiene(r, 'Movimiento'));
+    verificar('la tarjeta muestra el valor $330.000', contiene(r, '330.000'));
+    verificar('todavía no hay viaje registrado', store.leer('viajes.json', []).length === viajesAntes);
+    verificar('el pendiente lleva tipo viaje', (store.leer('pendientes.json', {})[cliente] || {}).tipo === 'viaje');
+    r = decir(cliente, 'sí');
+    verificar('confirma el viaje registrado', contiene(r, 'Viaje registrado'));
+    const viajes = store.leer('viajes.json', []);
+    verificar('ahora hay 1 viaje', viajes.length === viajesAntes + 1);
+    verificar('el viaje tiene cliente Concretos PYS', contiene(viajes[viajes.length - 1].cliente || '', 'Concretos'));
+    verificar('el viaje vale $330.000', viajes[viajes.length - 1].vTotal === 330000);
+    verificar('no creó ningún movimiento de $0', movimientos().length === movAntesViaje);
+
+    console.log('\n18. Al final los datos quedan vacíos otra vez');
     verificar('movimientos de prueba se restauran al final (se verifica tras restaurar)', true);
   } finally {
     restaurar();

@@ -1,0 +1,114 @@
+LEEME-SYNC — Puente WhatsApp Waffe J&G, versión Railway CON sincronización al panel web
+============================================================================================
+Fecha: 2026-12-06/07. Basado en waffle-puente-qr-railway (v1). No se tocó el puente
+v1 original (waffe-puente-qr-build/) ni la app v2 (waffe-v2-build/).
+
+QUÉ CAMBIÓ
+----------
+- sync.js (NUEVO): envía cada registro confirmado por WhatsApp al panel web
+  (POST <APP_URL>/api/bridge.php, clave en cabecera X-Bridge-Key).
+  - Solo DESPUÉS del "sí" de Uriel, nunca antes. El registro local nunca
+    depende del envío: si no hay URL/clave/red o el panel responde 401/422/
+    500, el registro local queda igual y se marca appSync={estado:'error'}.
+  - Sin duplicados: un registro se marca appSync={estado:'ok', appId} SOLO
+    tras un 200 con ok:true. Al arrancar, se reintenta UN envío de los no
+    sincronizados (los ya marcados ok no se reenvían). El control es la
+    marca local; el API no hace dedup.
+  - Solo se sincronizan registros con origen WhatsApp. Los creados desde el
+    panel web del puente (origen 'web') no se envían.
+  - Baucher: si el movimiento trae archivo en data/baucheres/, se manda en
+    base64 (baucher_base64 + baucher_nombre, máx. 5 MB); si no hay archivo,
+    solo va la referencia.
+  - Las PREGUNTAS ("¿cuánto gasté hoy?", saldos, CXC) se responden SIEMPRE
+    desde los datos locales del puente, nunca desde el API. Este módulo solo
+    ENVÍA registros.
+- cerebro.js: completarRegistro, completarViaje y completarBaucher llaman a
+  sync.enviarMovimiento/enviarViaje tras guardar local (sin esperar: no
+  bloquea la respuesta de WhatsApp). No se tocó el lector de baucheres, la
+  confirmación ni las reglas (solo autorizados, "gastos del día" es
+  pregunta, concepto del texto que acompaña la foto).
+- server.js: /api/estado ahora trae sync:{configurada, origen, appUrl,
+  pendientes} (la clave NUNCA sale por el API); /api/config devuelve la
+  clave tapada (••••••••) y al guardar ignora la máscara; nuevo endpoint
+  POST /api/sync/reintentar; al arrancar se reintentan los pendientes.
+- public/index.html: pestaña Configuración con "URL del panel web" y "Clave
+  del puente", estado de sincronización, botón de reintento y una columna de
+  estado (✓ panel / ⚠ sin enviar) en Movimientos y Viajes.
+- data/config.json: campos nuevos appUrl y appBridgeKey (vacíos).
+- README-RAILWAY.md: documenta las variables APP_URL y BRIDGE_KEY.
+
+CONFIGURACIÓN (manda lo primero que exista)
+-------------------------------------------
+1. Variables de entorno (Railway: pestaña Variables del servicio):
+     DATA_DIR=/data
+     APP_URL=https://waffejyg.com/panel   (sin / al final)
+     BRIDGE_KEY=<la misma clave del config.php del panel>
+   Recomendadas: la clave por variable NO se expone por el API del puente.
+2. O en la pestaña Configuración del panel del puente (campos "URL del panel
+   web" y "Clave del puente"), que se guardan en data/config.json.
+   OJO: el panel del puente es público en Railway; por eso la clave se
+   muestra tapada y nunca se devuelve por /api/config.
+3. Si la clave del panel sigue siendo 'CAMBIAR_CLAVE_LARGA_ALEATORIA', el
+   API responde 500 "Puente no configurado": es lo esperado, no un bug.
+   Primero hay que poner una clave real en el config.php del panel y la
+   MISMA aquí (o en BRIDGE_KEY).
+
+DETALLES DEL FORMATO (api/bridge.php)
+-------------------------------------
+- Movimiento: tipo_registro=movimiento, tipo/valor/descripcion/tercero/
+  centroCosto/fecha/pagadoPor/observaciones/remitente/referencia.
+  El puente permite gastos sin tercero ("gasto de combustible $80.000");
+  el API exige tercero no vacío, así que en ese caso se manda
+  tercero='SIN TERCERO' (etiqueta explícita, no una persona inventada).
+- Viaje: tipo_registro=viaje, cliente/origen/destino/descripcion/und/
+  cantidad/placa/codServ/fecha/abonos/observaciones/recibo/remitente y
+  v_unitario_manual (el precio que Uriel confirmó). El panel calcula el
+  flete desde su tabla de rutas; si la ruta no está, usa el precio manual
+  en vez de rechazar con 422.
+
+ACTUALIZAR UN DEPLOY YA HECHO EN RAILWAY
+-----------------------------------------
+1. Sustituye el contenido del repo de GitHub por esta carpeta (o haz pull
+   si el repo es el de esta versión: los archivos cambiados son sync.js,
+   cerebro.js, server.js, public/index.html, data/config.json y
+   README-RAILWAY.md).
+2. Haz `git push`. Railway redespliega solo (NIXPACKS, start `node server.js`).
+3. En Railway > Variables, agrega APP_URL y BRIDGE_KEY (si no estaban).
+   El Volumen en /data NO se toca: ahí viven la sesión de WhatsApp (auth/)
+   y los datos; al redesplegar no se pierde el login ni los pendientes.
+4. Abre el panel, pestaña Configuración: debe decir "Panel web: conectado".
+   Los registros pendientes se envían solos al arrancar; si alguno quedó
+   con error, usa el botón "Reintentar envíos pendientes al panel".
+
+VERIFICACIÓN (hecha antes de entregar)
+--------------------------------------
+- `node --check` a server.js, cerebro.js, sync.js y demás: sin errores.
+- `node probar.js` en la copia parcheada: 98 pasadas, 0 fallidas (89 originales + 9 nuevas de la sección 17, viaje completo por chat).
+- Viaje completo por chat, de punta a punta, con el servidor en marcha (POST /api/chat, datos ficticios): "viaje de Matanzas a Planta para Concretos PYS recebo $330.000" → tarjeta "Viaje: Matanzas a Planta Para Concretos Pys, Cliente: Concretos Pys, Valor: $330.000" → "sí" → "Viaje registrado... valor $330.000"; viajes.json con 1 viaje (vTotal 330000) y movimientos.json vacío (sin movimiento de $0).
+- Ida y vuelta real contra el staging v2 (http://127.0.0.1:8092/):
+  * Gasto por el flujo del puente (chat web, con "sí"): llegó al staging
+    como movimiento #1139 (gasto $80.000, tercero SIN TERCERO, origen
+    whatsapp) y quedó marcado appSync ok. Tras reiniciar el puente, NO se
+    duplicó (movimientos siguieron en 1073, una sola fila).
+  * Viaje (módulo sync directo): llegó como viaje #669 ($330.000, con
+    aviso de ruta desconocida y precio manual). Tras reiniciar, sin duplicado.
+  * Baucher en base64: llegó como movimiento #1140 con
+    baucher_path=uploads/baucheres/20261206-233600-8eb1035e.jpg y el archivo
+    en el disco del staging.
+  * Clave mala: el API respondió 401, el registro quedó marcado error; con
+    la clave buena, el reintento lo envió (#1141, una sola fila).
+  * Staging dejado como se encontró (movimientos 1072, viajes 666,
+    bridge_log 67, baucheres vacío, servidores parados).
+
+BUG DE VIAJES POR CHAT — CORREGIDO 2026-12-07
+-----------------------------------------------
+El flujo de VIAJES por chat tenía un bug preexistente en el cerebro (también
+en el puente v1 original): cuando el viaje venía completo en un solo mensaje,
+pedirConfirmacionViaje guardaba el pendiente SIN tipo:'viaje'; la tarjeta
+mostraba "Movimiento: $0" y al decir "sí" se registraba un movimiento vacío
+de $0 en vez del viaje. Si el viaje necesitaba una pregunta previa (precio o
+cliente), el pendiente SÍ llevaba tipo:'viaje' y funcionaba.
+Corrección (1 línea, cerebro.js:869): pedirConfirmacionViaje({ tipo: 'viaje', viaje }, cliente).
+Verificado: `node probar.js` 98/98 (9 checks nuevos en la sección 17) y flujo
+completo por chat contra el servidor en marcha (ver VERIFICACIÓN arriba).
+No se tocó sync.js, el lector de baucheres, la confirmación ni las reglas.
