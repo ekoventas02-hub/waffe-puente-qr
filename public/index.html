@@ -61,6 +61,7 @@
   <button data-tab="fletes">Fletes</button>
   <button data-tab="sabe">Lo que sabe</button>
   <button data-tab="config">Configuración</button>
+  <button id="btn-salir" style="display:none; margin-left:auto;" onclick="window.location='/logout'">Salir</button>
 </nav>
 <main>
   <section id="tab-whatsapp" class="activa">
@@ -204,11 +205,15 @@ document.querySelectorAll('#tabs button').forEach((b) => {
 
 async function api(ruta, metodo, datos) {
   const r = await fetch(ruta, { method: metodo || 'GET', headers: { 'Content-Type': 'application/json' }, body: datos ? JSON.stringify(datos) : undefined });
+  // Sin sesión (clave puesta y sesión vencida o cerrada): al login.
+  if (r.status === 401) { window.location = '/login'; throw new Error('Sesión requerida'); }
   return r.json();
 }
 
 async function cargarEstado() {
   const d = await api('/api/estado');
+  // El botón Salir solo aparece cuando el panel está protegido con clave.
+  if (d.auth && d.auth.protegida) $('btn-salir').style.display = '';
   const w = d.whatsapp;
   $('wa-estado').innerHTML = '<b>Estado:</b> ' + w.estado + (w.numero ? ' — número vinculado: ' + w.numero : '') + '<br>' + (w.detalle || '');
   const lb = d.listaBlanca || {};

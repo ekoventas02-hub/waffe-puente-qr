@@ -37,6 +37,38 @@ QUÉ CAMBIÓ
 - data/config.json: campos nuevos appUrl y appBridgeKey (vacíos).
 - README-RAILWAY.md: documenta las variables APP_URL y BRIDGE_KEY.
 
+INICIO DE SESIÓN DEL PANEL (PANEL_PASSWORD) — 2026-12-07
+--------------------------------------------------------
+El panel del puente era público en Railway: cualquiera con la URL veía el
+QR, los movimientos, los baucheres y podía cambiar la configuración. Ahora
+puede protegerse con clave:
+- Variable de entorno PANEL_PASSWORD (Railway: pestaña Variables). Si está
+  puesta, TODO el panel exige login: el HTML, todos los /api/* (estado,
+  config, movimientos, viajes, chat...), el QR y los baucheres. Sin ella,
+  el panel sigue abierto como antes (uso local/PC sin clave).
+- Login: GET /login muestra el formulario (solo clave, no hay usuario).
+  POST /login compara el SHA-256 de la clave enviada con el de
+  PANEL_PASSWORD con crypto.timingSafeEqual; si es correcta, crea una
+  sesión (token aleatorio de 32 bytes, solo en memoria del servidor,
+  30 días) en una cookie httpOnly, SameSite=Lax, Path=/. Si es incorrecta,
+  siempre el mismo mensaje genérico. GET /logout borra la sesión y la
+  cookie. Sin sesión: las páginas redirigen a /login y las /api/* dan 401.
+- El QR sigue funcionando después del login: el panel pide los datos con
+  la cookie. El botón "Salir" aparece en el panel solo cuando hay clave
+  puesta (lo dice /api/estado: auth.protegida).
+- Archivos: auth.js (NUEVO, la lógica de sesión), server.js (rutas /login
+  y /logout + puerta de autenticación), public/index.html (botón Salir y
+  redirección a /login si una llamada al API da 401).
+- Pruebas: probar.js sección 18 (16 checks: clave buena/mala/vacía,
+  mayúsculas, token, cookie httpOnly, sesión vencida, logout, sin clave
+  el panel queda abierto). probar-login.js (NUEVO): 22 checks HTTP contra
+  el servidor en marcha, con y sin PANEL_PASSWORD (corre en una copia en
+  /tmp con npm install; nunca en la carpeta entregable).
+- IMPORTANTE: la clave del panel (PANEL_PASSWORD) NO es la clave del
+  puente (BRIDGE_KEY). Son dos claves distintas: una protege este panel
+  en Railway; la otra es la que el puente usa para enviar registros al
+  panel web de Ferozo. No las confundas ni uses la misma clave en las dos.
+
 CONFIGURACIÓN (manda lo primero que exista)
 -------------------------------------------
 1. Variables de entorno (Railway: pestaña Variables del servicio):
@@ -82,8 +114,9 @@ ACTUALIZAR UN DEPLOY YA HECHO EN RAILWAY
 
 VERIFICACIÓN (hecha antes de entregar)
 --------------------------------------
-- `node --check` a server.js, cerebro.js, sync.js y demás: sin errores.
-- `node probar.js` en la copia parcheada: 98 pasadas, 0 fallidas (89 originales + 9 nuevas de la sección 17, viaje completo por chat).
+- `node --check` a server.js, cerebro.js, sync.js, auth.js y demás: sin errores.
+- `node probar.js` en la copia parcheada: 114 pasadas, 0 fallidas (89 originales + 9 de la sección 17, viaje completo por chat + 16 de la sección 18, login del panel).
+- `node probar-login.js` (NUEVO, pruebas HTTP contra el servidor en marcha, en copia /tmp): 22 pasadas, 0 fallidas — sin cookie todo redirige a /login o da 401; clave mala no entra; clave buena crea cookie httpOnly y el panel abre; logout cierra la sesión; sin PANEL_PASSWORD el panel abre directo como antes.
 - Viaje completo por chat, de punta a punta, con el servidor en marcha (POST /api/chat, datos ficticios): "viaje de Matanzas a Planta para Concretos PYS recebo $330.000" → tarjeta "Viaje: Matanzas a Planta Para Concretos Pys, Cliente: Concretos Pys, Valor: $330.000" → "sí" → "Viaje registrado... valor $330.000"; viajes.json con 1 viaje (vTotal 330000) y movimientos.json vacío (sin movimiento de $0).
 - Ida y vuelta real contra el staging v2 (http://127.0.0.1:8092/):
   * Gasto por el flujo del puente (chat web, con "sí"): llegó al staging

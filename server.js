@@ -29,6 +29,7 @@ const listaBlanca = require('./listaBlanca');
 const baucher = require('./baucher');
 const conceptos = require('./conceptos');
 const sync = require('./sync'); // envío de registros al panel web (api/bridge.php)
+const auth = require('./auth'); // inicio de sesión con clave del panel web (PANEL_PASSWORD)
 
 // La clave del puente NUNCA se devuelve por el API: en GET /api/config
 // se muestra tapada con estos puntos. Al guardar, si viene este mismo
@@ -293,6 +294,46 @@ function leerCuerpo(req) {
   });
 }
 
+// Cuerpo de un formulario: JSON o application/x-www-form-urlencoded
+// (el formulario de /login manda urlencoded, como cualquier form HTML).
+function leerCuerpoForm(req) {
+  return new Promise((resolve) => {
+    let cuerpo = '';
+    req.on('data', (parte) => { cuerpo += parte; });
+    req.on('end', () => {
+      const tipo = String(req.headers['content-type'] || '');
+      if (tipo.includes('application/json')) {
+        try { resolve(cuerpo ? JSON.parse(cuerpo) : {}); } catch (e) { resolve({}); }
+        return;
+      }
+      const obj = {};
+      for (const [k, v] of new URLSearchParams(cuerpo)) obj[k] = v;
+      resolve(obj);
+    });
+  });
+}
+
+// Página de inicio de sesión del panel. Solo clave, no hay usuario:
+// el mensaje de error es siempre el mismo, no dice qué falló.
+function paginaLogin(error) {
+  return '<!DOCTYPE html><html lang="es"><head><meta charset="utf-8">'
+    + '<meta name="viewport" content="width=device-width, initial-scale=1">'
+    + '<title>Entrar — Puente WhatsApp WAFFE</title>'
+    + '<style>body{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;margin:0;background:#f4f6f8;color:#1c2733}'
+    + '.caja{max-width:380px;margin:90px auto;background:#fff;border:1px solid #dbe2e8;border-radius:10px;padding:24px}'
+    + 'h1{margin:0 0 4px;font-size:20px;color:#123a5c}p{font-size:14px;color:#5a6b7a}'
+    + 'label{display:block;font-size:12px;color:#5a6b7a;margin:14px 0 4px}'
+    + 'input{width:100%;padding:10px;border:1px solid #c8d3dd;border-radius:8px;font-size:15px;box-sizing:border-box}'
+    + 'button{width:100%;margin-top:18px;background:#123a5c;color:#fff;border:none;padding:11px;border-radius:8px;cursor:pointer;font-size:15px}'
+    + '.error{background:#fdecea;border:1px solid #f0b4b4;border-radius:8px;padding:10px 12px;font-size:14px;margin-top:14px}</style>'
+    + '</head><body><div class="caja"><h1>Puente WhatsApp — WAFFE</h1>'
+    + '<p>Este panel está protegido. Escribe la clave del panel para entrar.</p>'
+    + '<form method="post" action="/login"><label>Clave<input type="password" name="clave" required autofocus autocomplete="current-password"></label>'
+    + '<button type="submit">Entrar</button></form>'
+    + (error ? '<div class="error">' + error + '</div>' : '')
+    + '</div></body></html>';
+}
+
 function responderJSON(res, codigo, datos) {
   res.writeHead(codigo, { 'Content-Type': 'application/json; charset=utf-8' });
   res.end(JSON.stringify(datos));
@@ -341,6 +382,61 @@ const servidor = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
   const ruta = url.pathname;
 
+  // ---- Inicio de sesión del panel (PANEL_PASSWORD) ----
+  // Rutas públicas: solo /login y /logout. Todo lo demás exige sesión
+  // cuando hay clave puesta. Sin PANEL_PASSWORD el panel sigue abierto
+  // como antes y /login simplemente lleva al panel.
+  if (ruta === '/login') {
+    if (!auth.protegida()) {
+      res.writeHead(302, { Location: '/' });
+      res.end();
+      return;
+    }
+    if (req.method === 'GET') {
+      if (auth.sesionValida(auth.leerTokenCookie(req))) {
+        res.writeHead(302, { Location: '/' });
+        res.end();
+        return;
+      }
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end(paginaLogin(''));
+      return;
+    }
+    if (req.method === 'POST') {
+      const datos = await leerCuerpoForm(req);
+      if (auth.claveCorrecta(datos.clave)) {
+        const token = auth.crearSesion();
+        res.writeHead(302, { Location: '/', 'Set-Cookie': auth.cabeceraCookie(token) });
+        res.end();
+        return;
+      }
+      // Mensaje genérico: no dice si falló la clave o el usuario
+      // (no hay usuario, solo clave).
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end(paginaLogin('La clave no es correcta. Inténtalo de nuevo.'));
+      return;
+    }
+  }
+  if (req.method === 'GET' && ruta === '/logout') {
+    auth.cerrarSesion(auth.leerTokenCookie(req));
+    res.writeHead(302, { Location: '/login', 'Set-Cookie': auth.cabeceraCookie('', true) });
+    res.end();
+    return;
+  }
+
+  // Puerta del panel: con clave puesta, sin sesión válida no entra nada
+  // (ni el HTML, ni el QR, ni los baucheres). Las páginas redirigen a
+  // /login; las /api/* responden 401 JSON.
+  if (auth.protegida() && !auth.sesionValida(auth.leerTokenCookie(req))) {
+    if (ruta.startsWith('/api/') || ruta.startsWith('/baucheres/')) {
+      responderJSON(res, 401, { ok: false, error: 'Sesión requerida. Entra con la clave del panel.' });
+    } else {
+      res.writeHead(302, { Location: '/login' });
+      res.end();
+    }
+    return;
+  }
+
   // Panel principal
   if (req.method === 'GET' && (ruta === '/' || ruta === '/index.html')) {
     const html = fs.readFileSync(path.join(PUBLICO, 'index.html'), 'utf8');
@@ -355,6 +451,8 @@ const servidor = http.createServer(async (req, res) => {
     responderJSON(res, 200, {
       whatsapp: wa,
       puerto: PUERTO,
+      // El panel muestra el botón "Salir" solo cuando hay clave puesta.
+      auth: { protegida: auth.protegida() },
       listaBlanca: {
         configurada: listaBlanca.configurada(config),
         cantidad: listaBlanca.listaLimpia(config).length,
@@ -428,7 +526,7 @@ const servidor = http.createServer(async (req, res) => {
       const nuevo = Object.assign({}, actual, datos);
       if (datos.cerebro) nuevo.cerebro = Object.assign({}, actual.cerebro || {}, datos.cerebro);
       store.guardar('config.json', nuevo);
-      // La respuesta también lleva la clave tapada (el panel es público).
+      // La respuesta también lleva la clave tapada (la clave nunca se expone por el API).
       const resp = Object.assign({}, nuevo);
       if (resp.appBridgeKey) resp.appBridgeKey = MASCARA_CLAVE;
       responderJSON(res, 200, { ok: true, config: resp });

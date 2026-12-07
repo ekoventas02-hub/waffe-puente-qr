@@ -20,6 +20,10 @@ const agent = require('./cerebro');
 const listaBlanca = require('./listaBlanca');
 const baucher = require('./baucher');
 const conceptos = require('./conceptos');
+// Clave del panel SOLO para las pruebas de login (sección 18): existe
+// únicamente dentro de este proceso de pruebas; nunca es una clave real.
+process.env.PANEL_PASSWORD = 'clave-prueba-123';
+const auth = require('./auth');
 
 const DATA = path.join(__dirname, 'data');
 const RESPALDO = path.join(__dirname, 'data-respaldo-prueba');
@@ -301,7 +305,33 @@ async function main() {
     verificar('el viaje vale $330.000', viajes[viajes.length - 1].vTotal === 330000);
     verificar('no creó ningún movimiento de $0', movimientos().length === movAntesViaje);
 
-    console.log('\n18. Al final los datos quedan vacíos otra vez');
+    console.log('\n18. Inicio de sesión del panel (PANEL_PASSWORD)');
+    verificar('con PANEL_PASSWORD el panel está protegido', auth.protegida() === true);
+    verificar('la clave correcta pasa', auth.claveCorrecta('clave-prueba-123') === true);
+    verificar('una clave distinta no pasa', auth.claveCorrecta('otra-clave') === false);
+    verificar('la clave vacía no pasa', auth.claveCorrecta('') === false);
+    verificar('la clave distingue mayúsculas y minúsculas', auth.claveCorrecta('CLAVE-PRUEBA-123') === false);
+    const tokenSesion = auth.crearSesion();
+    verificar('la sesión es un token de 64 hex', /^[0-9a-f]{64}$/.test(tokenSesion));
+    verificar('la sesión recién creada es válida', auth.sesionValida(tokenSesion) === true);
+    verificar('un token inventado no es válido', auth.sesionValida('00'.repeat(32)) === false);
+    verificar('sin token no hay sesión', auth.sesionValida('') === false);
+    verificar('la cookie lleva el token', auth.leerTokenCookie({ headers: { cookie: 'otra=1; sesion_panel=' + tokenSesion + '; x=2' } }) === tokenSesion);
+    verificar('sin cookie no hay token', auth.leerTokenCookie({ headers: {} }) === '');
+    verificar('la cookie es httpOnly y SameSite=Lax', /HttpOnly/.test(auth.cabeceraCookie(tokenSesion)) && /SameSite=Lax/.test(auth.cabeceraCookie(tokenSesion)) && /Path=\//.test(auth.cabeceraCookie(tokenSesion)));
+    const tokenViejo = auth.crearSesion();
+    auth._sesiones.set(tokenViejo, Date.now() - auth.SESION_MS - 1000);
+    verificar('una sesión vencida (30 días) ya no vale', auth.sesionValida(tokenViejo) === false);
+    auth.cerrarSesion(tokenSesion);
+    verificar('tras cerrar sesión el token ya no vale', auth.sesionValida(tokenSesion) === false);
+    // Sin PANEL_PASSWORD el panel queda abierto como antes.
+    delete process.env.PANEL_PASSWORD;
+    delete require.cache[require.resolve('./auth')];
+    const authAbierto = require('./auth');
+    verificar('sin PANEL_PASSWORD el panel no está protegido', authAbierto.protegida() === false);
+    verificar('sin clave puesta, ninguna clave pasa', authAbierto.claveCorrecta('lo que sea') === false);
+
+    console.log('\n19. Al final los datos quedan vacíos otra vez');
     verificar('movimientos de prueba se restauran al final (se verifica tras restaurar)', true);
   } finally {
     restaurar();
