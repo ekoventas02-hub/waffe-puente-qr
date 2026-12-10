@@ -1,4 +1,14 @@
-// recordatorios.js — Recordatorios por WhatsApp para el puente WAFFE (v7.2).
+// recordatorios.js — Recordatorios por WhatsApp para el puente WAFFE (v7.2, v7.3).
+//
+// v7.3: el destino se guarda como JID completo (paraJid) y el barrido
+// nunca fabrica el JID a partir de dígitos. En Baileys 7.x el
+// remitente puede llegar como @lid: los dígitos del LID NO son un
+// teléfono y "<LID>@s.whatsapp.net" no existe (Baileys ni avisa: la
+// estrofa sale vacía y sendMessage resuelve bien). Por eso el cerebro
+// recibe el número resuelto (server.js) y, si un @lid llega igual al
+// módulo, se manda al @lid crudo, que Baileys sí maneja. Cuando un
+// recordatorio queda fallido se avisa al creador por WhatsApp, y "mis
+// recordatorios" muestra también los fallidos.
 //
 // Uriel o Alejo le escriben al bot:
 //   "recuérdame pagar a Luis Cadena 100.000 a las 3 de la tarde"
@@ -219,9 +229,13 @@ function resolverAbsoluto(h, min, calif, dia, ahoraMs) {
 
 // ---------- Persistencia ----------
 // data/recordatorios.json: [{ id, texto, cuandoMs, cuando (ISO),
-// para, creador, estado ('pendiente'|'enviado'|'cancelado'|'fallido'),
-// intentos, creadoMs, enviadoMs }]. `para` y `creador` son dígitos
-// (573001112233), sin @s.whatsapp.net.
+// para, paraJid, creador, creadorJid, estado
+// ('pendiente'|'enviado'|'cancelado'|'fallido'), intentos, creadoMs,
+// enviadoMs }]. `para` y `creador` son dígitos (573001112233), sin
+// @s.whatsapp.net; `paraJid`/`creadorJid` son el JID completo al que
+// se manda (v7.3: el @lid crudo si el remitente llegó como LID).
+// Los registros viejos (v7.2) no traen paraJid: el barrido lo deriva
+// de `para` y lo valida antes de enviar.
 function cargar() {
   if (lista) return lista;
   lista = store.leer(ARCHIVO, []);
@@ -241,7 +255,13 @@ function crear(datos) {
     cuandoMs: datos.cuandoMs,
     cuando: new Date(datos.cuandoMs).toISOString(),
     para: digitos(datos.para),
+    // JID completo al que se manda (v7.3): el barrido NUNCA fabrica
+    // el JID a partir de dígitos. Si el creador llegó como @lid, el
+    // JID es el @lid crudo (Baileys lo maneja) y NO los dígitos del
+    // LID con @s.whatsapp.net, que no es un teléfono real.
+    paraJid: datos.paraJid || '',
     creador: digitos(datos.creador),
+    creadorJid: datos.creadorJid || '',
     estado: 'pendiente',
     intentos: 0,
     creadoMs: datos.ahoraMs || Date.now(),
@@ -276,12 +296,39 @@ function cancelar(para, filtro) {
   return { ok: true, rec };
 }
 
+// ¿Este JID se puede usar como destino de un recordatorio? Un @lid
+// sí (Baileys lo maneja nativamente); un @s.whatsapp.net solo si sus
+// dígitos tienen pinta de teléfono colombiano (10 o 12 cifras). Los
+// dígitos de un LID (15 cifras) con @s.whatsapp.net NO son un
+// teléfono: a ese JID no llega nada y Baileys ni siquiera avisa.
+function destinoEntregable(jid) {
+  const j = String(jid || '');
+  if (j.endsWith('@lid')) return true;
+  if (!j.endsWith('@s.whatsapp.net')) return false;
+  const d = digitos(j.split('@')[0]);
+  return d.length >= 10 && d.length <= 12;
+}
+
+// Cuando un recordatorio queda fallido, se avisa al creador por
+// WhatsApp: sin aviso desaparece en silencio y nadie se entera de
+// que no llegó. El aviso no reintenta ni cuenta como fallo.
+async function avisarFallido(rec, fn, ahoraMs) {
+  const avisoJid = rec.creadorJid || (rec.creador ? rec.creador + '@s.whatsapp.net' : null);
+  if (!avisoJid || !fn) return;
+  try {
+    await fn(avisoJid, 'No pude enviarte el recordatorio: ' + rec.texto + ' (' + cuandoTexto(rec.cuandoMs, ahoraMs) + '). Puedes crearlo de nuevo.');
+  } catch (e) { /* el aviso no reintenta */ }
+}
+
 // ---------- Barrido (cada minuto) ----------
 // Manda los vencidos con enviarFn(jid, texto). Si devuelve false (p.
 // ej. WhatsApp aún no conectado) el recordatorio queda pendiente para
 // el próximo barrido, sin contar como fallo. Si lanza, cuenta un
 // intento; tras 5 fallos se marca 'fallido' y ya no se reintenta.
-// Nunca lanza.
+// Cuando queda 'fallido' se avisa al creador por WhatsApp. El destino
+// es el JID guardado (paraJid); un registro viejo sin paraJid cuyo
+// `para` no tiene pinta de teléfono se marca fallido sin intentar el
+// envío. Nunca lanza.
 async function barrer(ahoraMs, enviar) {
   const ahora = ahoraMs || Date.now();
   const fn = enviar || enviarFn;
@@ -290,8 +337,20 @@ async function barrer(ahoraMs, enviar) {
   let enviados = 0;
   let fallidos = 0;
   for (const rec of vencidos) {
+    // v7.3: el destino es el JID guardado en la creación, nunca uno
+    // fabricado a partir de dígitos.
+    const destino = rec.paraJid || (rec.para ? rec.para + '@s.whatsapp.net' : '');
+    if (!destinoEntregable(destino)) {
+      rec.intentos = MAX_INTENTOS_FALLIDOS;
+      rec.estado = 'fallido';
+      fallidos++;
+      console.error('Recordatorio ' + rec.id + ' sin destino válido (' + destino + '): se marca fallido.');
+      await avisarFallido(rec, fn, ahora);
+      guardar();
+      continue;
+    }
     try {
-      const ok = await fn(rec.para + '@s.whatsapp.net', 'Recordatorio: ' + rec.texto);
+      const ok = await fn(destino, 'Recordatorio: ' + rec.texto);
       if (ok === false) continue; // no se pudo por ahora: queda pendiente
       rec.estado = 'enviado';
       rec.enviadoMs = Date.now();
@@ -301,6 +360,7 @@ async function barrer(ahoraMs, enviar) {
       if (rec.intentos >= MAX_INTENTOS_FALLIDOS) {
         rec.estado = 'fallido';
         fallidos++;
+        await avisarFallido(rec, fn, ahora);
       }
       console.error('Recordatorio ' + rec.id + ' no se pudo enviar (' + rec.intentos + '/' + MAX_INTENTOS_FALLIDOS + '): ' + e.message);
     }
@@ -365,6 +425,15 @@ function numeroDueno(config) {
   return listaBlanca.esNumeroReal(d) ? digitos(d) : '';
 }
 
+// JID al que se manda el recordatorio de este cliente (v7.3). Si el
+// cliente llegó como @lid, se usa el @lid crudo (Baileys lo maneja) y
+// NO los dígitos del LID con @s.whatsapp.net, que no es un teléfono.
+function jidDestino(clienteJid, digitosPara) {
+  const j = String(clienteJid || '');
+  if (j.endsWith('@lid')) return j;
+  return digitos(digitosPara) + '@s.whatsapp.net';
+}
+
 // ---------- Comandos ----------
 // ¿El mensaje es un comando de recordatorio (o completa uno pendiente)?
 // Se revisa antes que los pendientes de registro en cerebro.
@@ -407,9 +476,22 @@ function textoConfirmacion(rec, para, creador, t, ahoraMs) {
 
 function textoLista(para, ahoraMs) {
   const pendientes = listarPendientes(para);
-  if (!pendientes.length) return 'No tienes recordatorios pendientes.';
-  const lineas = pendientes.map((r) => `• ${cuandoTexto(r.cuandoMs, ahoraMs)}: ${r.texto}`);
-  return `Tienes ${pendientes.length} recordatorio${pendientes.length > 1 ? 's' : ''} pendiente${pendientes.length > 1 ? 's' : ''}:\n${lineas.join('\n')}`;
+  // v7.3: los fallidos también se muestran, para que no desaparezcan
+  // en silencio.
+  const fallidos = cargar()
+    .filter((r) => r.estado === 'fallido' && r.para === digitos(para))
+    .sort((a, b) => a.cuandoMs - b.cuandoMs);
+  if (!pendientes.length && !fallidos.length) return 'No tienes recordatorios pendientes.';
+  let texto = '';
+  if (pendientes.length) {
+    const lineas = pendientes.map((r) => `• ${cuandoTexto(r.cuandoMs, ahoraMs)}: ${r.texto}`);
+    texto = `Tienes ${pendientes.length} recordatorio${pendientes.length > 1 ? 's' : ''} pendiente${pendientes.length > 1 ? 's' : ''}:\n${lineas.join('\n')}`;
+  }
+  if (fallidos.length) {
+    const lf = fallidos.map((r) => `• ${cuandoTexto(r.cuandoMs, ahoraMs)}: ${r.texto} (no se pudo enviar)`);
+    texto += (texto ? '\n' : '') + `No se pudo enviar ${fallidos.length > 1 ? 'los siguientes' : 'el siguiente'}:\n${lf.join('\n')}`;
+  }
+  return texto;
 }
 
 function textoCancelar(para, filtro, ahoraMs) {
@@ -427,6 +509,8 @@ function procesar(mensaje, cliente, config, ahoraMs) {
   const ahora = ahoraMs || Date.now();
   const norm = normalizarLigero(mensaje);
   const creador = digitos(cliente);
+  // v7.3: JID completo del creador (el @lid crudo si llegó como LID).
+  const creadorJid = jidDestino(cliente, creador);
   const cfg = config || {};
   const pendiente = leerPendiente(cliente);
 
@@ -451,7 +535,7 @@ function procesar(mensaje, cliente, config, ahoraMs) {
     const t = parsearTiempo(norm, ahora);
     if (t.ok) {
       borrarPendiente(cliente);
-      const rec = crear({ texto: pendiente.texto, cuandoMs: t.cuandoMs, para: pendiente.para, creador: pendiente.creador, ahoraMs: ahora });
+      const rec = crear({ texto: pendiente.texto, cuandoMs: t.cuandoMs, para: pendiente.para, paraJid: pendiente.paraJid, creador: pendiente.creador, creadorJid: pendiente.creadorJid, ahoraMs: ahora });
       return textoConfirmacion(rec, pendiente.para, pendiente.creador, t, ahora);
     }
     return '¿A qué hora te lo recuerdo? Escríbeme la hora, por ejemplo: a las 3 de la tarde.';
@@ -467,7 +551,7 @@ function procesar(mensaje, cliente, config, ahoraMs) {
       borrarPendiente(cliente);
       let texto = String(mensaje || '').trim().replace(/^que\s+/i, '').replace(/[?.!,;]+$/g, '').trim();
       texto = capitalizar(texto);
-      const rec = crear({ texto, cuandoMs: pendiente.cuandoMs, para: pendiente.para, creador: pendiente.creador, ahoraMs: ahora });
+      const rec = crear({ texto, cuandoMs: pendiente.cuandoMs, para: pendiente.para, paraJid: pendiente.paraJid, creador: pendiente.creador, creadorJid: pendiente.creadorJid, ahoraMs: ahora });
       return textoConfirmacion(rec, pendiente.para, pendiente.creador, { pasoHoy: false }, ahora);
     }
     borrarPendiente(cliente); // era otra cosa (un registro, una consulta): se olvida y sigue el flujo normal
@@ -479,7 +563,12 @@ function procesar(mensaje, cliente, config, ahoraMs) {
   const mUriel = norm.match(/^recuerdale a uriel\b\s*/);
   if (!mYo && !mUriel) return null;
   if (!creador) return 'Los recordatorios solo funcionan por WhatsApp.';
-  const para = mUriel ? (numeroUriel(cfg) || creador) : creador;
+  const urielDigitos = mUriel ? numeroUriel(cfg) : '';
+  const para = mUriel ? (urielDigitos || creador) : creador;
+  // v7.3: JID de destino. Para "recuérdale a Uriel" es el número de
+  // Uriel; para "recuérdame" es el JID del que escribe (el @lid crudo
+  // si llegó como LID).
+  const paraJid = urielDigitos ? urielDigitos + '@s.whatsapp.net' : creadorJid;
   let resto = norm.slice((mYo || mUriel)[0].length).trim().replace(/^que\s+/, '');
   const t = parsearTiempo(resto, ahora);
   let texto = resto;
@@ -493,14 +582,14 @@ function procesar(mensaje, cliente, config, ahoraMs) {
     return '¿Qué te recuerdo y a qué hora? Por ejemplo: "recuérdame pagar a Luis Cadena 100.000 a las 3 de la tarde".';
   }
   if (!textoBonito) {
-    guardarPendiente(cliente, { esperando: 'textoRecordatorio', cuandoMs: t.cuandoMs, para, creador, creadoMs: ahora });
+    guardarPendiente(cliente, { esperando: 'textoRecordatorio', cuandoMs: t.cuandoMs, para, paraJid, creador, creadorJid, creadoMs: ahora });
     return `¿Qué te recuerdo ${cuandoTexto(t.cuandoMs, ahora)}? Escríbeme el mensaje del recordatorio.`;
   }
   if (!t.ok) {
-    guardarPendiente(cliente, { esperando: 'horaRecordatorio', texto: textoBonito, para, creador, creadoMs: ahora });
+    guardarPendiente(cliente, { esperando: 'horaRecordatorio', texto: textoBonito, para, paraJid, creador, creadorJid, creadoMs: ahora });
     return '¿A qué hora te lo recuerdo? Escríbeme la hora, por ejemplo: a las 3 de la tarde.';
   }
-  const rec = crear({ texto: textoBonito, cuandoMs: t.cuandoMs, para, creador, ahoraMs: ahora });
+  const rec = crear({ texto: textoBonito, cuandoMs: t.cuandoMs, para, paraJid, creador, creadorJid, ahoraMs: ahora });
   return textoConfirmacion(rec, para, creador, t, ahora);
 }
 
@@ -536,6 +625,8 @@ module.exports = {
   leerPendiente,
   numeroUriel,
   numeroDueno,
+  jidDestino,
+  destinoEntregable,
   esComandoNuevo,
   esComandoRecordatorio,
   pareceRegistroOConsulta,

@@ -212,7 +212,13 @@ async function atenderMensajeWhatsApp(msg) {
     const r = agent.ensenar(texto.replace(/^enseña:/i, '').trim(), '');
     respuesta = r.mensaje;
   } else {
-    const r = agent.responder(texto, jid);
+    // v7.3: el cerebro recibe el NÚMERO resuelto, no el JID crudo.
+    // Si el remitente llegó como @lid, el cerebro guardaría los
+    // dígitos del LID como si fueran el teléfono y los recordatorios
+    // se mandarían a un JID que no existe (el @lid solo sirve para
+    // responder). La respuesta, el historial y los baucheres siguen
+    // usando el jid crudo.
+    const r = agent.responder(texto, numero + '@s.whatsapp.net');
     respuesta = r.respuesta;
     agregarHistorial(jid, 'user', texto);
     agregarHistorial(jid, 'assistant', respuesta);
@@ -734,7 +740,10 @@ servidor.listen(PUERTO, '0.0.0.0', () => {
   // verdad, tras 5 intentos se marca fallido. Nunca bloquea el arranque.
   try {
     recordatorios.inicializar(async (jid, texto) => {
-      if (!sock) return false;
+      // v7.3: sin socket o sin conexión no se intenta el envío: el
+      // recordatorio queda pendiente para el próximo barrido sin
+      // quemar los 5 intentos con el socket caído.
+      if (!sock || wa.estado !== 'conectado') return false;
       try {
         await sock.sendMessage(jid, { text: texto });
         return true;

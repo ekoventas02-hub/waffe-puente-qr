@@ -630,6 +630,66 @@ async function main() {
     // (j) Relativo por WhatsApp.
     r = decir(uriel, 'recuérdame pagar a Luis en 10 minutos');
     verificar('relativo: crea con "en 10 minutos"', contiene(r, 'Listo') && contiene(r, 'Pagar a Luis'));
+
+    // (k) Remitente @lid (v7.3): el bug de Alejo. En Baileys 7.x el
+    // remitente llega como @lid y el número real está en remoteJidAlt;
+    // la v7.2 guardaba los dígitos del LID como teléfono y el barrido
+    // mandaba a "<LID>@s.whatsapp.net", un JID que no existe.
+    const lidUriel = '987654321098765@lid';
+    const altUriel = '573001112233@s.whatsapp.net';
+    verificar('numeroRemitente resuelve el @lid desde remoteJidAlt', listaBlanca.numeroRemitente({ remoteJid: lidUriel, remoteJidAlt: altUriel }) === '573001112233');
+    verificar('numeroRemitente sin alt devuelve vacío', listaBlanca.numeroRemitente({ remoteJid: lidUriel }) === '');
+    // Flujo de server.js (v7.3): el cerebro recibe el número resuelto.
+    const numResuelto = listaBlanca.numeroRemitente({ remoteJid: lidUriel, remoteJidAlt: altUriel });
+    r = decir(numResuelto + '@s.whatsapp.net', 'recuérdame enviar mensaje a Pepe en 10 minutos');
+    const recLid = store.leer('recordatorios.json', []).find((x) => x.texto === 'Enviar mensaje a Pepe' && x.estado === 'pendiente');
+    verificar('con número resuelto: para es el teléfono real', recLid && recLid.para === '573001112233');
+    verificar('con número resuelto: paraJid es el JID del teléfono', recLid && recLid.paraJid === '573001112233@s.whatsapp.net');
+    // Caso exacto de Alejo: 9 dic 23:42, "en 10 minutos", remitente @lid.
+    const AHORA_ALEJO = Date.UTC(2026, 11, 10, 4, 42, 0); // 9 dic 2026, 23:42 en Bogotá
+    const tpAlejo = rec.parsearTiempo('en 10 minutos', AHORA_ALEJO);
+    verificar('caso Alejo: "en 10 minutos" a las 23:42 -> 23:52', tpAlejo.ok && tpAlejo.cuandoMs === Date.UTC(2026, 11, 10, 4, 52, 0));
+    const recAlejo = rec.crear({ texto: 'Enviar mensaje a Pepe', cuandoMs: tpAlejo.cuandoMs, para: '573001112233', paraJid: '573001112233@s.whatsapp.net', creador: '573001112233', creadorJid: '573001112233@s.whatsapp.net', ahoraMs: AHORA_ALEJO });
+    const enviadosAlejo = [];
+    await rec.barrer(tpAlejo.cuandoMs, async (jid, texto) => { enviadosAlejo.push({ jid, texto }); return true; });
+    verificar('caso Alejo: el barrido manda al número real', enviadosAlejo.some((e) => e.jid === '573001112233@s.whatsapp.net' && e.texto === 'Recordatorio: Enviar mensaje a Pepe'));
+    verificar('caso Alejo: no se manda al JID del LID', !enviadosAlejo.some((e) => e.jid === '987654321098765@s.whatsapp.net'));
+    verificar('caso Alejo: queda enviado', store.leer('recordatorios.json', []).find((x) => x.id === recAlejo.id).estado === 'enviado');
+    // Defensa en profundidad: un @lid que llega igual al cerebro.
+    r = decir(lidUriel, 'recuérdame llamar a Pepe en 10 minutos');
+    const recLidDirecto = store.leer('recordatorios.json', []).find((x) => x.texto === 'Llamar a Pepe' && x.estado === 'pendiente');
+    verificar('defensa: con @lid directo, paraJid es el @lid crudo', recLidDirecto && recLidDirecto.paraJid === lidUriel);
+    const enviadosLid = [];
+    await rec.barrer(Date.now() + 11 * 60000, async (jid, texto) => { enviadosLid.push({ jid, texto }); return true; });
+    verificar('defensa: el barrido manda al @lid, no al JID fabricado', enviadosLid.some((e) => e.jid === lidUriel));
+    verificar('defensa: no se fabrica "<LID>@s.whatsapp.net"', !enviadosLid.some((e) => e.jid === '987654321098765@s.whatsapp.net'));
+    // Registro viejo v7.2 (sin paraJid, para = dígitos del LID).
+    const viejo = { id: 999, texto: 'Viejo sin paraJid', cuandoMs: Date.now() - 60000, cuando: new Date(Date.now() - 60000).toISOString(), para: '987654321098765', creador: '573009998877', estado: 'pendiente', intentos: 0, creadoMs: Date.now(), enviadoMs: null };
+    const listaViejo = store.leer('recordatorios.json', []);
+    listaViejo.push(viejo);
+    store.guardar('recordatorios.json', listaViejo);
+    rec._resetear();
+    const enviadosViejo = [];
+    await rec.barrer(Date.now(), async (jid, texto) => { enviadosViejo.push({ jid, texto }); return true; });
+    verificar('viejo v7.2: no se manda al JID inexistente', !enviadosViejo.some((e) => e.jid === '987654321098765@s.whatsapp.net'));
+    verificar('viejo v7.2: queda fallido', store.leer('recordatorios.json', []).find((x) => x.id === 999).estado === 'fallido');
+    verificar('viejo v7.2: se avisa al creador', enviadosViejo.some((e) => e.jid === '573009998877@s.whatsapp.net' && /No pude enviarte el recordatorio/.test(e.texto)));
+    // Aviso de fallido tras 5 intentos reales.
+    const recFallo = rec.crear({ texto: 'Pagar a Luis Cadena 90000', cuandoMs: Date.now() - 60000, para: '573001112233', paraJid: '573001112233@s.whatsapp.net', creador: '573009998877', creadorJid: '573009998877@s.whatsapp.net', ahoraMs: Date.now() });
+    const llamadasFallo = [];
+    const enviarFallo = async (jid, texto) => {
+      llamadasFallo.push({ jid, texto });
+      if (jid === '573001112233@s.whatsapp.net') throw new Error('sin WhatsApp');
+      return true;
+    };
+    for (let i = 0; i < 5; i++) await rec.barrer(Date.now(), enviarFallo);
+    const rFallo = store.leer('recordatorios.json', []).find((x) => x.id === recFallo.id);
+    verificar('fallido: tras 5 intentos queda fallido', rFallo.estado === 'fallido' && rFallo.intentos === 5);
+    verificar('fallido: se avisó al creador', llamadasFallo.some((e) => e.jid === '573009998877@s.whatsapp.net' && /No pude enviarte el recordatorio/.test(e.texto) && /Pagar a Luis Cadena 90000/.test(e.texto)));
+    verificar('fallido: se intentó 5 veces con el destinatario', llamadasFallo.filter((e) => e.jid === '573001112233@s.whatsapp.net').length === 5);
+    // "mis recordatorios" muestra también los fallidos.
+    r = decir(uriel, 'mis recordatorios');
+    verificar('lista: muestra los fallidos', contiene(r, 'Pagar a Luis Cadena 90000') && contiene(r, 'no se pudo enviar'));
   } finally {
     restaurar();
   }
