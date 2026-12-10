@@ -478,6 +478,158 @@ async function main() {
       delete process.env.BRIDGE_KEY;
       try { if (servidorMock.listening) servidorMock.close(); } catch (e) {}
     }
+    console.log('\n22. Recordatorios por WhatsApp (v7.2)');
+    const rec = require('./recordatorios');
+    const AHORA = Date.UTC(2026, 11, 10, 19, 0, 0); // 10 dic 2026, 14:00 en Bogotá
+    const AHORA_TARDE = Date.UTC(2026, 11, 10, 21, 0, 0); // 10 dic 2026, 16:00 en Bogotá
+
+    // (a) Hora de Bogotá: el servidor está en UTC, la conversión es a UTC-5.
+    const pb = rec.partesBogota(AHORA);
+    verificar('partesBogota: 14:00 en Bogotá', pb.h === 14 && pb.d === 10 && pb.mo === 12 && pb.y === 2026);
+    verificar('horaBonita 15:00 -> "3:00 p. m."', rec.horaBonita(Date.UTC(2026, 11, 10, 20, 0, 0)) === '3:00 p. m.');
+    verificar('horaBonita 9:30 -> "9:30 a. m."', rec.horaBonita(Date.UTC(2026, 11, 11, 14, 30, 0)) === '9:30 a. m.');
+
+    // (b) Parseo de cada forma de hora.
+    let tp = rec.parsearTiempo('a las 3 de la tarde', AHORA);
+    verificar('"a las 3 de la tarde" -> 15:00 hoy', tp.ok && tp.cuandoMs === Date.UTC(2026, 11, 10, 20, 0, 0) && tp.esManana === false);
+    tp = rec.parsearTiempo('a las 3', AHORA);
+    verificar('"a las 3" -> 15:00 hoy', tp.ok && tp.cuandoMs === Date.UTC(2026, 11, 10, 20, 0, 0));
+    tp = rec.parsearTiempo('a las 9', AHORA);
+    verificar('"a las 9" -> 21:00 hoy', tp.ok && tp.cuandoMs === Date.UTC(2026, 11, 11, 2, 0, 0));
+    tp = rec.parsearTiempo('a las 9:30', AHORA);
+    verificar('"a las 9:30" -> 21:30 hoy', tp.ok && tp.cuandoMs === Date.UTC(2026, 11, 11, 2, 30, 0));
+    tp = rec.parsearTiempo('hoy a las 9', AHORA);
+    verificar('"hoy a las 9" -> 21:00 hoy (próxima ocurrencia)', tp.ok && tp.cuandoMs === Date.UTC(2026, 11, 11, 2, 0, 0) && tp.esManana === false);
+    tp = rec.parsearTiempo('hoy a las 3', AHORA_TARDE);
+    verificar('"hoy a las 3" a las 16:00 (ya pasó) -> mañana 15:00', tp.ok && tp.cuandoMs === Date.UTC(2026, 11, 11, 20, 0, 0) && tp.esManana === true && tp.pasoHoy === true);
+    tp = rec.parsearTiempo('mañana a las 9', AHORA);
+    verificar('"mañana a las 9" -> mañana 9:00', tp.ok && tp.cuandoMs === Date.UTC(2026, 11, 11, 14, 0, 0) && tp.esManana === true && tp.pasoHoy === false);
+    tp = rec.parsearTiempo('en 10 minutos', AHORA);
+    verificar('"en 10 minutos" -> ahora + 10 min', tp.ok && tp.cuandoMs === AHORA + 10 * 60000);
+    tp = rec.parsearTiempo('en 1 hora', AHORA);
+    verificar('"en 1 hora" -> ahora + 60 min', tp.ok && tp.cuandoMs === AHORA + 3600000);
+    tp = rec.parsearTiempo('en una hora', AHORA);
+    verificar('"en una hora" -> ahora + 60 min', tp.ok && tp.cuandoMs === AHORA + 3600000);
+    tp = rec.parsearTiempo('en media hora', AHORA);
+    verificar('"en media hora" -> ahora + 30 min', tp.ok && tp.cuandoMs === AHORA + 30 * 60000);
+    tp = rec.parsearTiempo('a las 9 pm', AHORA);
+    verificar('"a las 9 pm" -> 21:00 hoy', tp.ok && tp.cuandoMs === Date.UTC(2026, 11, 11, 2, 0, 0));
+    tp = rec.parsearTiempo('a las 9 am', AHORA);
+    verificar('"a las 9 am" (ya pasó) -> mañana 9:00', tp.ok && tp.cuandoMs === Date.UTC(2026, 11, 11, 14, 0, 0) && tp.pasoHoy === true);
+    tp = rec.parsearTiempo('a las 8 de la noche', AHORA);
+    verificar('"a las 8 de la noche" -> 20:00 hoy', tp.ok && tp.cuandoMs === Date.UTC(2026, 11, 11, 1, 0, 0));
+    tp = rec.parsearTiempo('a las 3 de la mañana', AHORA);
+    verificar('"a las 3 de la mañana" (ya pasó) -> mañana 3:00', tp.ok && tp.cuandoMs === Date.UTC(2026, 11, 11, 8, 0, 0));
+    tp = rec.parsearTiempo('a las 12 del dia', AHORA);
+    verificar('"a las 12 del día" (ya pasó) -> mañana 12:00', tp.ok && tp.cuandoMs === Date.UTC(2026, 11, 11, 17, 0, 0));
+    tp = rec.parsearTiempo('a las 3', AHORA_TARDE);
+    verificar('"a las 3" a las 16:00 -> mañana 15:00', tp.ok && tp.cuandoMs === Date.UTC(2026, 11, 11, 20, 0, 0) && tp.pasoHoy === true);
+    verificar('sin hora no hay parseo', rec.parsearTiempo('pagar a luis cadena', AHORA).ok === false);
+    verificar('solo "mañana" no es hora', rec.parsearTiempo('llamar a pepe mañana', AHORA).ok === false);
+
+    // (c) Creación por WhatsApp: Uriel y Alejo (números ficticios).
+    const cfgBase = store.leer('config.json', {});
+    store.guardar('config.json', Object.assign({}, cfgBase, { autorizados: ['573001112233'], duenoTelefono: '573009998877' }));
+    const uriel = '573001112233@s.whatsapp.net';
+    const alejo = '573009998877@s.whatsapp.net';
+    const movAntesRec = movimientos().length;
+    r = decir(uriel, 'recuérdame pagar a Luis Cadena 100.000 a las 3 de la tarde');
+    verificar('crea: confirma con lo entendido', contiene(r, 'Listo') && contiene(r, 'Luis Cadena') && contiene(r, '3:00 p. m.'));
+    verificar('crea: dice cómo cancelarlo', contiene(r, 'cancela el recordatorio'));
+    verificar('crea: 1 recordatorio guardado', store.leer('recordatorios.json', []).length === 1);
+    verificar('crea: texto "Pagar a Luis Cadena 100.000"', store.leer('recordatorios.json', [])[0].texto === 'Pagar a Luis Cadena 100.000');
+    verificar('crea: destinatario Uriel', store.leer('recordatorios.json', [])[0].para === '573001112233');
+    verificar('crea: estado pendiente', store.leer('recordatorios.json', [])[0].estado === 'pendiente');
+    verificar('un recordatorio NO crea movimientos', movimientos().length === movAntesRec);
+    r = decir(alejo, 'recuérdale a Uriel llamar a Pepe para que compre cemento mañana a las 9');
+    verificar('para Uriel: confirma "le recuerdo a Uriel"', contiene(r, 'Uriel') && contiene(r, 'mañana a las 9:00 a. m.') && contiene(r, 'Pepe'));
+    verificar('para Uriel: el segundo va a Uriel', store.leer('recordatorios.json', []).length === 2 && store.leer('recordatorios.json', [])[1].para === '573001112233');
+    r = decir(uriel, 'mis recordatorios');
+    verificar('lista: Uriel ve sus 2 pendientes', contiene(r, '2 recordatorios') && contiene(r, 'Luis Cadena') && contiene(r, 'Pepe'));
+    r = decir(alejo, 'mis recordatorios');
+    verificar('lista: Alejo no ve los de Uriel', contiene(r, 'No tienes recordatorios'));
+
+    // (d) Sin hora: pregunta y se completa con el siguiente mensaje.
+    r = decir(uriel, 'recuérdame pagar a Luis Cadena');
+    verificar('sin hora: pregunta cuál es', contiene(r, 'qué hora') || contiene(r, 'A qué hora'));
+    verificar('sin hora: todavía no crea nada', store.leer('recordatorios.json', []).length === 2);
+    r = decir(uriel, 'mañana a las 9');
+    verificar('con la hora: crea el recordatorio', contiene(r, 'Listo') && contiene(r, 'mañana a las 9:00 a. m.') && contiene(r, 'Luis Cadena'));
+    verificar('con la hora: ya hay 3 guardados', store.leer('recordatorios.json', []).length === 3);
+    // (e) Sin texto: pregunta qué y se completa con el siguiente mensaje.
+    r = decir(uriel, 'recuérdame mañana a las 9');
+    verificar('sin texto: pregunta qué recordar', contiene(r, 'Qué te recuerdo'));
+    r = decir(uriel, 'comprar arena para la obra');
+    verificar('con el texto: crea el recordatorio', contiene(r, 'Listo') && contiene(r, 'mañana a las 9:00 a. m.') && contiene(r, 'arena'));
+    verificar('con el texto: ya hay 4 guardados', store.leer('recordatorios.json', []).length === 4);
+
+    // (f) Cancelación por texto, sin coincidencia y sin filtro con varios.
+    r = decir(uriel, 'cancela el recordatorio de llamar a Pepe');
+    verificar('cancela por texto: confirma', contiene(r, 'cancel') && contiene(r, 'Pepe'));
+    verificar('cancela por texto: quedó cancelado', store.leer('recordatorios.json', []).filter((x) => x.estado === 'pendiente').length === 3);
+    r = decir(uriel, 'mis recordatorios');
+    verificar('cancela por texto: ya no se lista Pepe', !contiene(r, 'Pepe') && contiene(r, 'Luis Cadena'));
+    r = decir(uriel, 'cancela el recordatorio de comprar un avion');
+    verificar('cancela sin coincidencia: avisa', contiene(r, 'No encontré'));
+    r = decir(uriel, 'cancela el recordatorio');
+    verificar('cancela sin filtro con varios: pregunta cuál', contiene(r, 'Cuál cancelo'));
+    verificar('cancela sin filtro con varios: no cancela nada', store.leer('recordatorios.json', []).filter((x) => x.estado === 'pendiente').length === 3);
+    r = decir(uriel, 'cancela el recordatorio de comprar arena');
+    verificar('cancela el de arena', contiene(r, 'cancel') && contiene(r, 'arena'));
+    verificar('quedan 2 pendientes', store.leer('recordatorios.json', []).filter((x) => x.estado === 'pendiente').length === 2);
+
+    // (g) Persistencia: sobrevive a un arranque (memoria limpia, disco intacto).
+    const antesPersist = rec.listarPendientes('573001112233').length;
+    rec._resetear();
+    verificar('tras reiniciar, los pendientes se recargan del disco', rec.listarPendientes('573001112233').length === antesPersist);
+    verificar('el archivo recordatorios.json existe', fs.existsSync(path.join(DATA, 'recordatorios.json')));
+
+    // (h) Vencimiento: se manda a la hora y no se repite.
+    const ahoraReal = Date.now();
+    const enviados = [];
+    const enviarMock = async (jid, texto) => { enviados.push({ jid, texto }); return true; };
+    const vencido = rec.crear({ texto: 'Pagar a Luis Cadena 50000', cuandoMs: ahoraReal - 60000, para: '573001112233', creador: '573001112233', ahoraMs: ahoraReal });
+    let resBarrer = await rec.barrer(ahoraReal, enviarMock);
+    verificar('barrido: manda el vencido', resBarrer.enviados === 1 && enviados.length === 1);
+    verificar('barrido: JID de Uriel', enviados[0].jid === '573001112233@s.whatsapp.net');
+    verificar('barrido: texto "Recordatorio: ..."', enviados[0].texto === 'Recordatorio: Pagar a Luis Cadena 50000');
+    verificar('barrido: queda enviado', store.leer('recordatorios.json', []).find((x) => x.id === vencido.id).estado === 'enviado');
+    resBarrer = await rec.barrer(ahoraReal + 60000, enviarMock);
+    verificar('barrido: no reenvía lo ya enviado', enviados.length === 1);
+    const vencido2 = rec.crear({ texto: 'Llamar a Pepe', cuandoMs: ahoraReal - 60000, para: '573001112233', creador: '573001112233', ahoraMs: ahoraReal });
+    rec.cancelar('573001112233', 'llamar a pepe');
+    resBarrer = await rec.barrer(ahoraReal + 60000, enviarMock);
+    verificar('barrido: no manda lo cancelado', enviados.length === 1);
+    const vencido3 = rec.crear({ texto: 'Pagar a Luis Cadena 70000', cuandoMs: ahoraReal - 60000, para: '573001112233', creador: '573001112233', ahoraMs: ahoraReal });
+    resBarrer = await rec.barrer(ahoraReal + 60000, async () => false);
+    verificar('sin conexión: queda pendiente', store.leer('recordatorios.json', []).find((x) => x.id === vencido3.id).estado === 'pendiente');
+    verificar('sin conexión: intentos siguen en 0', store.leer('recordatorios.json', []).find((x) => x.id === vencido3.id).intentos === 0);
+    for (let i = 0; i < 5; i++) {
+      await rec.barrer(ahoraReal + 60000, async () => { throw new Error('sin WhatsApp'); });
+    }
+    const r3 = store.leer('recordatorios.json', []).find((x) => x.id === vencido3.id);
+    verificar('fallo real: tras 5 intentos queda fallido', r3.estado === 'fallido' && r3.intentos === 5);
+
+    // (i) No rompe nada de la v7.1: registros y centros siguen igual.
+    const movAntes72 = movimientos().length;
+    r = decir(uriel, 'gasto de combustible 80000 caja concretos');
+    verificar('v7.1 sigue: gasto con caja pide confirmar con centro', contiene(r, 'Concretos PYS'));
+    r = decir(uriel, 'sí');
+    verificar('v7.1 sigue: centro resuelto guardado', movimientos()[movimientos().length - 1].centroCosto === 'CONCRETOS PYS');
+    r = decir(uriel, 'pago realizado a Cliente Ejemplo $150.000');
+    verificar('v7.1 sigue: pago pide confirmar', contiene(r, 'sí') && contiene(r, 'confirmar'));
+    r = decir(uriel, 'no');
+    verificar('v7.1 sigue: se cancela sin registrar', movimientos().length === movAntes72 + 1);
+    r = decir(uriel, 'ayuda');
+    verificar('ayuda menciona los recordatorios', contiene(r, 'recordatorio'));
+    const recsAntesWeb = store.leer('recordatorios.json', []).length;
+    r = decir(cliente, 'recuérdame pagar a Luis a las 3 de la tarde');
+    verificar('chat web: no puede crear recordatorios', contiene(r, 'solo funcionan por WhatsApp'));
+    verificar('chat web: no creó nada', store.leer('recordatorios.json', []).length === recsAntesWeb);
+
+    // (j) Relativo por WhatsApp.
+    r = decir(uriel, 'recuérdame pagar a Luis en 10 minutos');
+    verificar('relativo: crea con "en 10 minutos"', contiene(r, 'Listo') && contiene(r, 'Pagar a Luis'));
   } finally {
     restaurar();
   }
@@ -486,6 +638,7 @@ async function main() {
   verificar('movimientos vacíos', movimientos().length === 0);
   verificar('pendientes vacíos', Object.keys(store.leer('pendientes.json', {})).length === 0);
   verificar('config sigue con el placeholder', store.leer('config.json', {}).autorizados[0] === '57XXXXXXXXXX');
+  verificar('recordatorios de prueba se restauran al final', !fs.existsSync(path.join(DATA, 'recordatorios.json')));
 
   console.log('\nResultado: ' + pasadas + ' pasadas, ' + fallidas + ' fallidas.');
   process.exit(fallidas ? 1 : 0);

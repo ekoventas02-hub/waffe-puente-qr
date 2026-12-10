@@ -31,6 +31,7 @@ const conceptos = require('./conceptos');
 const sync = require('./sync'); // envío de registros al panel web (api/bridge.php)
 const auth = require('./auth'); // inicio de sesión con clave del panel web (PANEL_PASSWORD)
 const centros = require('./centros'); // lista de centros de costo del panel (con caché y respaldo)
+const recordatorios = require('./recordatorios'); // recordatorios por WhatsApp (v7.2)
 
 // La clave del puente NUNCA se devuelve por el API: en GET /api/config
 // se muestra tapada con estos puntos. Al guardar, si viene este mismo
@@ -726,5 +727,22 @@ servidor.listen(PUERTO, '0.0.0.0', () => {
   // la última caché o la lista embebida de respaldo. Nunca bloquea el
   // arranque ni la conexión de WhatsApp.
   try { centros.inicializar(); } catch (e) { console.error('No se pudo iniciar la lista de centros:', e.message); }
+  // Recordatorios (v7.2): al arrancar se rearmar los pendientes y cada
+  // minuto se mandan los vencidos. Si WhatsApp no está conectado aún,
+  // el envío devuelve false y el recordatorio queda pendiente para el
+  // próximo barrido (no cuenta como fallo); si el envío falla de
+  // verdad, tras 5 intentos se marca fallido. Nunca bloquea el arranque.
+  try {
+    recordatorios.inicializar(async (jid, texto) => {
+      if (!sock) return false;
+      try {
+        await sock.sendMessage(jid, { text: texto });
+        return true;
+      } catch (e) {
+        console.error('No se pudo enviar el recordatorio a ' + jid + ': ' + e.message);
+        throw e;
+      }
+    });
+  } catch (e) { console.error('No se pudieron iniciar los recordatorios:', e.message); }
   iniciarWhatsApp();
 });

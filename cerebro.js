@@ -44,6 +44,7 @@
 const store = require('./store');
 const sync = require('./sync'); // envío al panel web (api/bridge.php) tras el "sí"
 const centros = require('./centros'); // lista de centros de costo del panel (con caché y respaldo)
+const recordatorios = require('./recordatorios'); // recordatorios por WhatsApp (v7.2)
 
 // ---------- Utilidades ----------
 function normalizar(texto) {
@@ -354,6 +355,14 @@ function responderInterno(mensaje, cliente) {
   const hoy = hoyBogota();
   if (!norm) return '¿Me puedes repetir? No te entendi.';
 
+  // --- Recordatorios (v7.2): "recuérdame ...", "mis recordatorios",
+  // "cancela el recordatorio". Se revisan antes que los pendientes de
+  // registro: un recordatorio no es un registro ni una corrección.
+  // No van al panel ni a Movimientos, solo son mensajes de WhatsApp.
+  if (recordatorios.esComandoRecordatorio(mensaje, cliente)) {
+    return recordatorios.procesar(mensaje, cliente, leerConfig());
+  }
+
   // --- Pendiente en curso (falto monto o tercero en el mensaje anterior) ---
   const pendientes = leerPendientes();
   const pendiente = pendientes[cliente];
@@ -493,6 +502,7 @@ function responderInterno(mensaje, cliente) {
       'Puedo hacer esto por WhatsApp:\n' +
       '• Registrar: "pago realizado a Proveedor Ejemplo $150.000", "gasto de combustible $80.000", "ingreso de Cliente Ejemplo $2.000.000", "venta de arena $660.000", "prestamo a Cliente Ejemplo $500.000". Antes de guardar te muestro lo que entendí y me confirmas con "sí".\n' +
       '• Viáticos y centro de costo: "viaticos garzon, luis cadena, 100000, caja planta Garzón". La caja que digas ("caja concretos", "caja waffe", "caja") queda como centro de costo del registro.\n' +
+      '• Recordatorios: "recuérdame pagar a Luis Cadena 100.000 a las 3 de la tarde", "recuérdale a Uriel llamar a Pepe mañana a las 9". Te aviso a la hora por WhatsApp. "mis recordatorios" los lista y "cancela el recordatorio" lo borra.\n' +
       '• Baucheres: mándame la foto del comprobante (Nequi, Daviplata o banco) y te muestro lo que leí para que confirmes antes de registrar.\n' +
       '• Viajes: "viaje de Origen Ejemplo a Destino Ejemplo recebo ABC-123".\n' +
       '• Consultar: "gastos del dia", "ingresos de hoy", "resumen del dia", "saldo", "cuentas por cobrar", "cuanto me debe Cliente Ejemplo", "flete de Origen Ejemplo a Destino Ejemplo".\n' +
@@ -621,7 +631,7 @@ function responderInterno(mensaje, cliente) {
   if (saber) return saber.respuesta;
   return (
     'No te entendi. Puedo registrar pagos, gastos, ingresos, ventas, prestamos y viajes, ' +
-    'o darte los gastos del dia, el saldo y las cuentas por cobrar. Escribe "ayuda" y te muestro como.'
+    'o darte los gastos del dia, el saldo y las cuentas por cobrar, y ponerte recordatorios ("recuérdame ..."). Escribe "ayuda" y te muestro como.'
   );
 }
 
