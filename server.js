@@ -30,6 +30,7 @@ const baucher = require('./baucher');
 const conceptos = require('./conceptos');
 const sync = require('./sync'); // envío de registros al panel web (api/bridge.php)
 const auth = require('./auth'); // inicio de sesión con clave del panel web (PANEL_PASSWORD)
+const centros = require('./centros'); // lista de centros de costo del panel (con caché y respaldo)
 
 // La clave del puente NUNCA se devuelve por el API: en GET /api/config
 // se muestra tapada con estos puntos. Al guardar, si viene este mismo
@@ -720,5 +721,10 @@ servidor.listen(PUERTO, '0.0.0.0', () => {
   sync.reintentarPendientes()
     .then((r) => { if (r.intentos > 0) console.log(`Sincronización con el panel: ${r.ok} enviados, ${r.fallidos} fallidos de ${r.intentos} pendientes.`); })
     .catch((e) => console.error('Error en el reintento de sincronización:', e.message));
+  // Centros de costo del panel (para resolver "caja ..."): se piden al
+  // arrancar y se refrescan cada hora; si el panel no responde, se usa
+  // la última caché o la lista embebida de respaldo. Nunca bloquea el
+  // arranque ni la conexión de WhatsApp.
+  try { centros.inicializar(); } catch (e) { console.error('No se pudo iniciar la lista de centros:', e.message); }
   iniciarWhatsApp();
 });

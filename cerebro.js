@@ -33,9 +33,17 @@
 //
 // Sin modelo externo: todo es codigo determinista, funciona sin
 // internet y sin claves. Las fechas usan America/Bogota.
+//
+// v7.1 (2026-12-09): entiende "viaticos" (gasto) y el centro de costo
+// "caja ..." en cualquier registro (gasto, pago, ingreso, venta,
+// préstamo), y "pago en efectivo" (el medio va en observaciones porque
+// el panel no tiene campo de medio). La tarjeta de confirmación muestra
+// el centro y el medio antes del "sí". La lista de centros se pide al
+// panel (ver centros.js): un centro nuevo se reconoce solo.
 
 const store = require('./store');
 const sync = require('./sync'); // envío al panel web (api/bridge.php) tras el "sí"
+const centros = require('./centros'); // lista de centros de costo del panel (con caché y respaldo)
 
 // ---------- Utilidades ----------
 function normalizar(texto) {
@@ -132,6 +140,83 @@ function limpiarDetalle(texto, disparadores) {
   return t;
 }
 
+// ---------- Centro de costo ("caja ...") y medio de pago (v7.1) ----------
+// La "caja" solo dice de qué proyecto/centro salió el dinero: "caja
+// planta Garzón" NO es un centro nuevo, es el centro existente
+// PLANTA GARZÓN. La frase "caja ..." se RESUELVE contra los centros
+// del panel (cost_centers; esta lista es un espejo de la del panel):
+// se quita el "CAJA" inicial (y "DE"/"DEL" si sigue) y se busca
+// coincidencia con un código: exacta, luego que el código empiece por
+// lo que queda, luego que lo contenga. Ejemplos: "caja planta garzón"
+// -> PLANTA GARZON; "caja concretos" -> CONCRETOS PYS; "caja waffe"
+// -> WAFFE; "caja finca" -> FINCA.
+// El movimiento guardado lleva el CÓDIGO resuelto ("PLANTA GARZON") y
+// la tarjeta muestra el nombre ("Planta Garzón"). Sin coincidencia se
+// guarda la frase tal cual como código nuevo (el panel la guarda igual
+// con aviso); "caja" sola queda como "CAJA". Si Alejo crea un centro
+// nuevo en el panel, el puente lo aprende solo en el próximo refresco
+// (ver centros.js): no hay que tocar código.
+// El trozo se quita del texto para que no contamine la descripción ni
+// el tercero. El medio se saca de "pago en efectivo", "en efectivo",
+// "por transferencia/nequi/daviplata". El panel web no tiene campo de
+// medio: va en observaciones ("Medio: Efectivo").
+const CENTROS = centros.CENTROS_RESPALDO; // respaldo embebido (ver centros.js)
+const MEDIOS_PAGO = ['efectivo', 'transferencia', 'nequi', 'daviplata', 'tarjeta', 'bancolombia'];
+
+// Resuelve "caja ..." contra la lista de centros del panel (ver
+// centros.js): la pide al panel, con caché y respaldo embebido.
+const resolverCentro = centros.resolverCentro;
+const nombreCentro = centros.nombreCentro;
+
+function extraerCentroMedio(texto) {
+  let resto = (texto || '').trim();
+  let centro = '';
+  const mCaja = resto.match(/\bcaja((?:\s+[a-záéíóúñ]+){0,3})/i);
+  if (mCaja) {
+    const frase = mCaja[0].trim();
+    const resuelto = resolverCentro(frase);
+    // Sin coincidencia: por si el panel tiene un centro nuevo, se pide
+    // la lista en segundo plano (no bloquea la respuesta; como mucho un
+    // intento por minuto). El mensaje actual sigue con el respaldo.
+    if (!resuelto) centros.refrescarEnSegundoPlano();
+    centro = resuelto ? resuelto.code : (normalizar(frase) === 'caja' ? 'CAJA' : titulo(frase));
+    resto = resto.replace(mCaja[0], ' ');
+  }
+  let medio = '';
+  const mMedio = resto.match(new RegExp('\\bpago en\\s+(' + MEDIOS_PAGO.join('|') + ')\\b', 'i'))
+    || resto.match(/\bpor\s+(transferencia|nequi|daviplata)\b/i)
+    || resto.match(/\ben\s+(efectivo)\b/i);
+  if (mMedio) {
+    medio = titulo(mMedio[1]);
+    resto = resto.replace(mMedio[0], ' ');
+  }
+  resto = resto.replace(/\s+/g, ' ').replace(/,\s*,/g, ',').replace(/\s*,\s*/g, ', ').replace(/^[,\s]+|[,\s]+$/g, '').trim();
+  return { centro, medio, resto };
+}
+
+// Si una palabra del texto aparece en el mensaje original con tilde
+// ("garzon" ... "Garzón"), se respeta la forma con tilde. Uriel escribe
+// a veces la misma palabra con y sin tilde en un solo mensaje; se toma
+// la mejor ortografía que él mismo usó.
+function respetarAcentos(texto, referencia) {
+  const ref = String(referencia || '').split(/\s+/).map((r) => r.replace(/[^A-Za-zÁÉÍÓÚÑáéíóúñ]/g, '')).filter(Boolean);
+  return String(texto || '').split(/\s+/).filter(Boolean).map((w) => {
+    const limpio = w.replace(/[^A-Za-zÁÉÍÓÚÑáéíóúñ]/g, '');
+    const nw = normalizar(limpio);
+    const conAcento = ref.find((r) => normalizar(r) === nw && /[áéíóúñ]/.test(r));
+    return conAcento || w;
+  }).join(' ');
+}
+
+// Si el pendiente todavía no tiene centro o medio y el mensaje nuevo
+// los trae ("120000 caja concretos"), se fusionan sin tocar lo demás.
+function fusionarCentroMedio(pendiente, texto) {
+  const cm = extraerCentroMedio(texto);
+  if (cm.centro && !pendiente.centroCosto) pendiente.centroCosto = cm.centro;
+  if (cm.medio && !pendiente.observaciones) pendiente.observaciones = 'Medio: ' + cm.medio;
+  return cm.resto;
+}
+
 // ---------- Datos ----------
 function leerMovimientos() { return store.leer('movimientos.json', []); }
 function leerViajes() { return store.leer('viajes.json', []); }
@@ -213,7 +298,7 @@ function buscarFlete(origenNorm, destinoNorm) {
 
 function lineaMov(m) {
   const quien = m.tercero ? ` a ${titulo(m.tercero)}` : '';
-  const cc = m.centroCosto ? ` (${titulo(m.centroCosto)})` : '';
+  const cc = m.centroCosto ? ` (${nombreCentro(m.centroCosto)})` : '';
   return `• ${titulo(m.descripcion || m.tipo)}${quien}: ${formatoPrecio(m.valor)}${cc}`;
 }
 
@@ -326,6 +411,7 @@ function responderInterno(mensaje, cliente) {
       return 'Listo, lo cancelo. No se registro nada.';
     }
     if (pendiente.esperando === 'valor') {
+      mensaje = fusionarCentroMedio(pendiente, mensaje);
       const mon = extraerMonto(mensaje);
       if (!mon) return '¿De cuanto fue? Escribeme solo el valor, por ejemplo: 150000';
       pendiente.valor = mon.valor;
@@ -350,6 +436,7 @@ function responderInterno(mensaje, cliente) {
       return pedirConfirmacion(pendiente, cliente);
     }
     if (pendiente.esperando === 'tercero') {
+      mensaje = fusionarCentroMedio(pendiente, mensaje);
       const mon = extraerMonto(mensaje);
       const restoTxt = mon ? mon.resto : mensaje;
       const nombre = limpiarDetalle(restoTxt, []);
@@ -365,6 +452,7 @@ function responderInterno(mensaje, cliente) {
       return pedirConfirmacion(pendiente, cliente);
     }
     if (pendiente.esperando === 'descripcion') {
+      mensaje = fusionarCentroMedio(pendiente, mensaje);
       const mon = extraerMonto(mensaje);
       const restoTxt = mon ? mon.resto : mensaje;
       const desc = limpiarDetalle(restoTxt, []);
@@ -404,6 +492,7 @@ function responderInterno(mensaje, cliente) {
     return (
       'Puedo hacer esto por WhatsApp:\n' +
       '• Registrar: "pago realizado a Proveedor Ejemplo $150.000", "gasto de combustible $80.000", "ingreso de Cliente Ejemplo $2.000.000", "venta de arena $660.000", "prestamo a Cliente Ejemplo $500.000". Antes de guardar te muestro lo que entendí y me confirmas con "sí".\n' +
+      '• Viáticos y centro de costo: "viaticos garzon, luis cadena, 100000, caja planta Garzón". La caja que digas ("caja concretos", "caja waffe", "caja") queda como centro de costo del registro.\n' +
       '• Baucheres: mándame la foto del comprobante (Nequi, Daviplata o banco) y te muestro lo que leí para que confirmes antes de registrar.\n' +
       '• Viajes: "viaje de Origen Ejemplo a Destino Ejemplo recebo ABC-123".\n' +
       '• Consultar: "gastos del dia", "ingresos de hoy", "resumen del dia", "saldo", "cuentas por cobrar", "cuanto me debe Cliente Ejemplo", "flete de Origen Ejemplo a Destino Ejemplo".\n' +
@@ -500,12 +589,18 @@ function responderInterno(mensaje, cliente) {
   if (/\bviaje\b/.test(norm)) {
     return registrarViajeDesde(mensaje, norm, cliente);
   }
-  // Pago realizado / pago a / abono a
-  if (/\b(pago realizado|pague|pago a|abono a|abone)\b/.test(norm)) {
+  // Viáticos (gasto): se revisa ANTES que "pago en ...", porque el
+  // mensaje típico trae las dos cosas ("viaticos garzon, luis cadena,
+  // pago en efectivo, 100.000, caja planta Garzón").
+  if (/\bviaticos?\b/.test(norm)) {
+    return registrarGastoDesde(mensaje, norm, cliente);
+  }
+  // Pago realizado / pago a / pago en ... / abono a
+  if (/\b(pago realizado|pague|pago a|pago en|abono a|abone)\b/.test(norm)) {
     return registrarPagoDesde(mensaje, norm, cliente);
   }
   // Gasto
-  if (/\b(gasto|gaste|gastos)\b/.test(norm)) {
+  if (/\b(gasto|gaste|gastos|viatico|viaticos)\b/.test(norm)) {
     return registrarGastoDesde(mensaje, norm, cliente);
   }
   // Ingreso
@@ -548,7 +643,7 @@ function completarRegistro(p, cliente) {
     valor: p.valor,
     pagadoPor: 'WAFFE',
     centroCosto: p.centroCosto || '',
-    observaciones: '',
+    observaciones: p.observaciones || '',
     origen: 'whatsapp',
   };
   registrarMovimiento(mov);
@@ -587,7 +682,10 @@ function tarjetaConfirmacion(p) {
   }
   return (
     `Entendí esto:\n• ${etiqueta}: ${titulo(p.descripcion || '')}${p.tercero ? ` a ${titulo(p.tercero)}` : ''}\n` +
-    `• Valor: ${formatoPrecio(p.valor)}\n• Fecha: hoy, ${fechaBonita(hoyBogota())}`
+    `• Valor: ${formatoPrecio(p.valor)}\n` +
+    (p.centroCosto ? `• Centro de costo: ${nombreCentro(p.centroCosto)}\n` : '') +
+    (p.observaciones ? `• ${p.observaciones}\n` : '') +
+    `• Fecha: hoy, ${fechaBonita(hoyBogota())}`
   );
 }
 
@@ -683,42 +781,89 @@ function completarBaucher(p, cliente) {
 // --- Registro: pago ---
 function registrarPagoDesde(mensaje, norm, cliente) {
   const mon = extraerMonto(mensaje);
-  const resto = mon ? mon.resto : mensaje;
+  let resto = mon ? mon.resto : mensaje;
+  const cm = extraerCentroMedio(resto);
+  resto = cm.resto;
+  const centro = cm.centro;
+  const obs = cm.medio ? 'Medio: ' + cm.medio : '';
   const nombre = limpiarDetalle(resto, ['pago realizado', 'pago', 'pague', 'abono', 'abone']);
   if (!nombre) {
-    guardarPendiente(cliente, { tipo: 'gasto', descripcion: 'Pago realizado', tercero: '', valor: mon ? mon.valor : null, esperando: 'tercero' });
+    guardarPendiente(cliente, { tipo: 'gasto', descripcion: 'Pago realizado', tercero: '', valor: mon ? mon.valor : null, centroCosto: centro, observaciones: obs, esperando: 'tercero' });
     if (mon) return `Listo, pago de ${formatoPrecio(mon.valor)}. ¿A quien fue el pago?`;
     return '¿A quien fue el pago y de cuanto? Por ejemplo: "pago realizado a Cliente Ejemplo $150.000"';
   }
   if (!mon) {
-    guardarPendiente(cliente, { tipo: 'gasto', descripcion: 'Pago realizado', tercero: titulo(nombre), valor: null, esperando: 'valor' });
+    guardarPendiente(cliente, { tipo: 'gasto', descripcion: 'Pago realizado', tercero: titulo(nombre), valor: null, centroCosto: centro, observaciones: obs, esperando: 'valor' });
     return `Pago a ${titulo(nombre)}. ¿De cuanto fue?`;
   }
-  return pedirConfirmacion({ tipo: 'gasto', descripcion: 'Pago realizado', tercero: titulo(nombre), valor: mon.valor }, cliente);
+  return pedirConfirmacion({ tipo: 'gasto', descripcion: 'Pago realizado', tercero: titulo(nombre), valor: mon.valor, centroCosto: centro, observaciones: obs }, cliente);
 }
 
 // --- Registro: gasto ---
 function registrarGastoDesde(mensaje, norm, cliente) {
   const mon = extraerMonto(mensaje);
-  const resto = mon ? mon.resto : mensaje;
+  let resto = mon ? mon.resto : mensaje;
+  const cm = extraerCentroMedio(resto);
+  resto = cm.resto;
+  const centro = cm.centro;
+  const obs = cm.medio ? 'Medio: ' + cm.medio : '';
+  // Viáticos: "Viaticos garzon, luis cadena, ..." -> desc "Viáticos Garzón",
+  // tercero "Luis Cadena". El primer trozo (antes de la coma) es el lugar.
+  if (/\bviaticos?\b/.test(norm)) {
+    return registrarViaticosDesde(resto, mensaje, mon, centro, obs, cliente);
+  }
   const desc = limpiarDetalle(resto, ['gasto de', 'gasto', 'gaste']);
   if (!desc) {
-    guardarPendiente(cliente, { tipo: 'gasto', descripcion: '', tercero: '', valor: mon ? mon.valor : null, esperando: 'descripcion' });
+    guardarPendiente(cliente, { tipo: 'gasto', descripcion: '', tercero: '', valor: mon ? mon.valor : null, centroCosto: centro, observaciones: obs, esperando: 'descripcion' });
     if (mon) return `Listo, gasto de ${formatoPrecio(mon.valor)}. ¿En que fue el gasto?`;
     return '¿De cuanto fue el gasto y en que? Por ejemplo: "gasto de combustible $80.000"';
   }
   if (!mon) {
-    guardarPendiente(cliente, { tipo: 'gasto', descripcion: titulo(desc), tercero: '', valor: null, esperando: 'valor' });
+    guardarPendiente(cliente, { tipo: 'gasto', descripcion: titulo(desc), tercero: '', valor: null, centroCosto: centro, observaciones: obs, esperando: 'valor' });
     return `Gasto de ${titulo(desc)}. ¿De cuanto fue?`;
   }
   // Tercero opcional: "gasto de combustible en Terpel" -> no se separa; queda en descripcion.
-  return pedirConfirmacion({ tipo: 'gasto', descripcion: titulo(desc), tercero: '', valor: mon.valor }, cliente);
+  return pedirConfirmacion({ tipo: 'gasto', descripcion: titulo(desc), tercero: '', valor: mon.valor, centroCosto: centro, observaciones: obs }, cliente);
+}
+
+// Viáticos: el mensaje viene en trozos separados por comas:
+// "Viaticos garzon, luis cadena, pago en efectivo, 100.000, caja planta Garzón"
+// (el monto, la caja y el medio ya se sacaron antes de llegar aquí).
+// Primer trozo = lugar ("Viaticos garzon" -> "Viáticos Garzón"); el
+// siguiente trozo que parezca un nombre es la persona.
+function registrarViaticosDesde(resto, mensajeOriginal, mon, centro, obs, cliente) {
+  const partes = resto.split(',').map((s) => s.trim()).filter(Boolean);
+  const m0 = partes[0] ? partes[0].match(/^viaticos?\s*(.*)$/i) : null;
+  let lugar = m0 && m0[1] ? m0[1].replace(/^(a|de|en|para)\s+/i, '').trim() : '';
+  lugar = respetarAcentos(lugar, mensajeOriginal);
+  const desc = lugar ? 'Viáticos ' + titulo(lugar) : 'Viáticos';
+  let tercero = '';
+  for (let i = 1; i < partes.length; i++) {
+    const p = normalizar(partes[i]);
+    if (!p || /^(pago|efectivo|transferencia|nequi|daviplata|tarjeta|bancolombia)\b/.test(p)) continue;
+    tercero = titulo(partes[i]);
+    break;
+  }
+  if (!tercero) {
+    guardarPendiente(cliente, { tipo: 'gasto', descripcion: desc, tercero: '', valor: mon ? mon.valor : null, centroCosto: centro, observaciones: obs, esperando: 'tercero' });
+    if (mon) return `Listo, viáticos de ${formatoPrecio(mon.valor)}${centro ? ` (${nombreCentro(centro)})` : ''}. ¿Para quién fueron?`;
+    return '¿Para quién fueron los viáticos y de cuánto? Por ejemplo: "viaticos garzon, luis cadena, 100000, caja planta Garzón"';
+  }
+  if (!mon) {
+    guardarPendiente(cliente, { tipo: 'gasto', descripcion: desc, tercero, valor: null, centroCosto: centro, observaciones: obs, esperando: 'valor' });
+    return `Viáticos de ${desc} para ${tercero}${centro ? ` (${nombreCentro(centro)})` : ''}. ¿De cuánto fueron?`;
+  }
+  return pedirConfirmacion({ tipo: 'gasto', descripcion: desc, tercero, valor: mon.valor, centroCosto: centro, observaciones: obs }, cliente);
 }
 
 // --- Registro: ingreso ---
 function registrarIngresoDesde(mensaje, norm, cliente) {
   const mon = extraerMonto(mensaje);
-  const resto = mon ? mon.resto : mensaje;
+  let resto = mon ? mon.resto : mensaje;
+  const cm = extraerCentroMedio(resto);
+  resto = cm.resto;
+  const centro = cm.centro;
+  const obs = cm.medio ? 'Medio: ' + cm.medio : '';
   let tercero = '';
   let desc = '';
   const mDe = limpiarDetalle(resto, ['ingreso de', 'ingreso', 'me pagaron', 'recibi', 'me consignaron', 'consignacion de', 'consignacion']);
@@ -730,16 +875,20 @@ function registrarIngresoDesde(mensaje, norm, cliente) {
     desc = 'Ingreso';
   }
   if (!mon) {
-    guardarPendiente(cliente, { tipo: 'ingreso', descripcion: desc, tercero, valor: null, esperando: 'valor' });
+    guardarPendiente(cliente, { tipo: 'ingreso', descripcion: desc, tercero, valor: null, centroCosto: centro, observaciones: obs, esperando: 'valor' });
     return `Ingreso${tercero ? ` de ${tercero}` : ''}. ¿De cuanto fue?`;
   }
-  return pedirConfirmacion({ tipo: 'ingreso', descripcion: desc, tercero, valor: mon.valor }, cliente);
+  return pedirConfirmacion({ tipo: 'ingreso', descripcion: desc, tercero, valor: mon.valor, centroCosto: centro, observaciones: obs }, cliente);
 }
 
 // --- Registro: venta ---
 function registrarVentaDesde(mensaje, norm, cliente) {
   const mon = extraerMonto(mensaje);
-  const resto = mon ? mon.resto : mensaje;
+  let resto = mon ? mon.resto : mensaje;
+  const cm = extraerCentroMedio(resto);
+  resto = cm.resto;
+  const centro = cm.centro;
+  const obs = cm.medio ? 'Medio: ' + cm.medio : '';
   const normResto = normalizar(resto);
   let tercero = '';
   let desc = resto;
@@ -751,27 +900,31 @@ function registrarVentaDesde(mensaje, norm, cliente) {
   desc = limpiarDetalle(desc, ['venta de', 'venta', 'vendi', 'vendimos']);
   if (!desc) desc = 'Venta';
   if (!mon) {
-    guardarPendiente(cliente, { tipo: 'ingreso', descripcion: 'Venta: ' + titulo(desc), tercero, valor: null, esperando: 'valor' });
+    guardarPendiente(cliente, { tipo: 'ingreso', descripcion: 'Venta: ' + titulo(desc), tercero, valor: null, centroCosto: centro, observaciones: obs, esperando: 'valor' });
     return `Venta de ${titulo(desc)}${tercero ? ` a ${tercero}` : ''}. ¿Por cuanto fue?`;
   }
-  return pedirConfirmacion({ tipo: 'ingreso', descripcion: 'Venta: ' + titulo(desc), tercero, valor: mon.valor }, cliente);
+  return pedirConfirmacion({ tipo: 'ingreso', descripcion: 'Venta: ' + titulo(desc), tercero, valor: mon.valor, centroCosto: centro, observaciones: obs }, cliente);
 }
 
 // --- Registro: prestamo ---
 function registrarPrestamoDesde(mensaje, norm, cliente) {
   const mon = extraerMonto(mensaje);
-  const resto = mon ? mon.resto : mensaje;
+  let resto = mon ? mon.resto : mensaje;
+  const cm = extraerCentroMedio(resto);
+  resto = cm.resto;
+  const centro = cm.centro;
+  const obs = cm.medio ? 'Medio: ' + cm.medio : '';
   const nombre = limpiarDetalle(resto, ['prestamo a', 'prestamo', 'preste']);
   if (!nombre) {
-    guardarPendiente(cliente, { tipo: 'prestamo', descripcion: 'Prestamo', tercero: '', valor: mon ? mon.valor : null, esperando: 'tercero' });
+    guardarPendiente(cliente, { tipo: 'prestamo', descripcion: 'Prestamo', tercero: '', valor: mon ? mon.valor : null, centroCosto: centro, observaciones: obs, esperando: 'tercero' });
     if (mon) return `Listo, prestamo de ${formatoPrecio(mon.valor)}. ¿A quien fue?`;
     return '¿A quien fue el prestamo y de cuanto? Por ejemplo: "prestamo a Cliente Ejemplo $500.000"';
   }
   if (!mon) {
-    guardarPendiente(cliente, { tipo: 'prestamo', descripcion: 'Prestamo', tercero: titulo(nombre), valor: null, esperando: 'valor' });
+    guardarPendiente(cliente, { tipo: 'prestamo', descripcion: 'Prestamo', tercero: titulo(nombre), valor: null, centroCosto: centro, observaciones: obs, esperando: 'valor' });
     return `Prestamo a ${titulo(nombre)}. ¿De cuanto fue?`;
   }
-  return pedirConfirmacion({ tipo: 'prestamo', descripcion: 'Prestamo', tercero: titulo(nombre), valor: mon.valor }, cliente);
+  return pedirConfirmacion({ tipo: 'prestamo', descripcion: 'Prestamo', tercero: titulo(nombre), valor: mon.valor, centroCosto: centro, observaciones: obs }, cliente);
 }
 
 // --- Registro: viaje ---
@@ -928,6 +1081,10 @@ module.exports = {
   tarjetaBaucher,
   tarjetaConfirmacion,
   extraerMonto,
+  extraerCentroMedio,
+  resolverCentro,
+  nombreCentro,
+  CENTROS,
   normalizar,
   formatoPrecio,
   hoyBogota,

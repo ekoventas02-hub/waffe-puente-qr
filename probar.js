@@ -15,8 +15,10 @@
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
+const http = require('http');
 const store = require('./store');
 const agent = require('./cerebro');
+const centros = require('./centros');
 const listaBlanca = require('./listaBlanca');
 const baucher = require('./baucher');
 const conceptos = require('./conceptos');
@@ -333,6 +335,149 @@ async function main() {
 
     console.log('\n19. Al final los datos quedan vacíos otra vez');
     verificar('movimientos de prueba se restauran al final (se verifica tras restaurar)', true);
+
+    console.log('\n20. Viáticos y centro de costo "caja ..." (v7.1 + resolución a centros del panel, caso real del 9-dic)');
+    const movAntesCaja = movimientos().length;
+    r = decir(cliente, 'Viaticos garzon, luis cadena, pago en efectivo, 100.000, caja planta Garzón');
+    verificar('viáticos: pide confirmar (no dice "No te entendi")', contiene(r, 'sí') && !contiene(r, 'No te entendi'));
+    verificar('la tarjeta muestra el centro resuelto', contiene(r, 'Planta Garzón'));
+    verificar('la tarjeta muestra el medio', contiene(r, 'Efectivo'));
+    verificar('todavía no hay registro sin el sí', movimientos().length === movAntesCaja);
+    r = decir(cliente, 'sí');
+    const movViat = movimientos()[movimientos().length - 1];
+    verificar('registró el gasto de $100.000', movViat && movViat.tipo === 'gasto' && movViat.valor === 100000);
+    verificar('descripción "Viáticos Garzón"', movViat && movViat.descripcion === 'Viáticos Garzón');
+    verificar('tercero "Luis Cadena"', movViat && movViat.tercero === 'Luis Cadena');
+    verificar('centro resuelto "PLANTA GARZON"', movViat && movViat.centroCosto === 'PLANTA GARZON');
+    verificar('medio en observaciones', contiene((movViat && movViat.observaciones) || '', 'Efectivo'));
+    r = decir(cliente, 'gasto de combustible 80000 caja concretos');
+    verificar('gasto con caja: pide confirmar con centro resuelto', contiene(r, 'Concretos PYS'));
+    r = decir(cliente, 'sí');
+    const movCaja = movimientos()[movimientos().length - 1];
+    verificar('gasto con centro resuelto "CONCRETOS PYS"', movCaja && movCaja.centroCosto === 'CONCRETOS PYS');
+    verificar('descripción limpia sin la caja', movCaja && movCaja.descripcion === 'Combustible');
+    r = decir(cliente, 'pago realizado a Proveedor Ejemplo 150000 caja waffe');
+    verificar('pago con caja: pide confirmar con centro resuelto', contiene(r, 'Waffe'));
+    r = decir(cliente, 'sí');
+    const movPago = movimientos()[movimientos().length - 1];
+    verificar('pago con centro resuelto "WAFFE"', movPago && movPago.centroCosto === 'WAFFE');
+    verificar('pago guarda el tercero', movPago && movPago.tercero === 'Proveedor Ejemplo');
+    r = decir(cliente, 'ingreso de Cliente Ejemplo 2000000 caja');
+    verificar('ingreso con caja sola: pide confirmar con centro', contiene(r, 'Centro de costo: Caja'));
+    r = decir(cliente, 'sí');
+    const movIng = movimientos()[movimientos().length - 1];
+    verificar('ingreso con centro "CAJA"', movIng && movIng.centroCosto === 'CAJA');
+    r = decir(cliente, 'pago en efectivo a Luis Cadena 100000');
+    verificar('"pago en efectivo" dispara pago y pide confirmar', contiene(r, 'sí'));
+    r = decir(cliente, 'sí');
+    const movEfec = movimientos()[movimientos().length - 1];
+    verificar('pago en efectivo registrado como gasto', movEfec && movEfec.tipo === 'gasto' && movEfec.valor === 100000);
+    verificar('pago en efectivo guarda el tercero', movEfec && movEfec.tercero === 'Luis Cadena');
+    verificar('pago en efectivo guarda el medio', contiene((movEfec && movEfec.observaciones) || '', 'Efectivo'));
+    r = decir(cliente, 'gasto de combustible $80.000');
+    verificar('sin caja no muestra centro en la tarjeta', !contiene(r, 'Centro de costo'));
+    r = decir(cliente, 'no');
+    verificar('sin caja se cancela sin registrar', movimientos().length === movAntesCaja + 5);
+    r = decir(cliente, 'gasto de combustible caja concretos');
+    verificar('gasto sin monto pide el valor', contiene(r, 'cuanto'));
+    r = decir(cliente, '80000');
+    verificar('con el monto pide confirmar con centro resuelto', contiene(r, 'Concretos PYS'));
+    r = decir(cliente, 'sí');
+    verificar('centro resuelto sobrevive a la pregunta del monto', movimientos()[movimientos().length - 1].centroCosto === 'CONCRETOS PYS');
+    r = decir(cliente, 'pago a Proveedor Ejemplo');
+    verificar('pago sin monto pide el valor', contiene(r, 'cuanto'));
+    r = decir(cliente, '120000 caja waffe');
+    verificar('la caja del mensaje siguiente se fusiona y resuelve', contiene(r, 'Waffe'));
+    r = decir(cliente, 'sí');
+    verificar('centro fusionado queda guardado resuelto', movimientos()[movimientos().length - 1].centroCosto === 'WAFFE');
+    // Resolución directa de otros centros del panel.
+    r = decir(cliente, 'gasto de combustible 50000 caja finca');
+    verificar('caja finca resuelve a FINCA en la tarjeta', contiene(r, 'Finca'));
+    r = decir(cliente, 'sí');
+    verificar('gasto con centro resuelto "FINCA"', movimientos()[movimientos().length - 1].centroCosto === 'FINCA');
+    // Sin coincidencia con ningún centro: se guarda la frase tal cual (v7.1).
+    r = decir(cliente, 'gasto de combustible 50000 caja bogota');
+    verificar('caja sin centro conocido: pide confirmar con la frase', contiene(r, 'Caja Bogota'));
+    r = decir(cliente, 'sí');
+    verificar('caja sin centro conocido se guarda tal cual', movimientos()[movimientos().length - 1].centroCosto === 'Caja Bogota');
+    // Resolución por prefijo ("concretos" -> CONCRETOS PYS) y por contenido.
+    const { resolverCentro, nombreCentro } = require('./cerebro');
+    verificar('resolver "caja planta garzón" -> PLANTA GARZON', resolverCentro('caja planta garzón').code === 'PLANTA GARZON');
+    verificar('resolver "caja concretos" -> CONCRETOS PYS', resolverCentro('caja concretos').code === 'CONCRETOS PYS');
+    verificar('resolver "caja de la finca" -> FINCA', resolverCentro('caja de la finca').code === 'FINCA');
+    verificar('resolver "caja" sola -> sin coincidencia', resolverCentro('caja') === null);
+    verificar('resolver "caja bogota" -> sin coincidencia', resolverCentro('caja bogota') === null);
+    verificar('nombre "PLANTA GARZON" -> "Planta Garzón"', nombreCentro('PLANTA GARZON') === 'Planta Garzón');
+    verificar('nombre "CAJA BOGOTA" -> "Caja Bogota"', nombreCentro('CAJA BOGOTA') === 'Caja Bogota');
+
+    console.log('\n21. Centros de costo desde el panel (endpoint ?action=centros)');
+    // Mock del endpoint del panel: lista con un centro NUEVO que no está
+    // en la lista embebida, para probar que el puente lo aprende solo.
+    // (El endpoint real del panel se prueba en staging, ver
+    // VERIFICACION-v7.1.md; aquí se prueba el lado del puente.)
+    const listaMock = [
+      { code: 'PLANTA GARZON', name: 'Planta Garzón' },
+      { code: 'CONCRETOS PYS', name: 'Concretos PYS' },
+      { code: 'WAFFE', name: 'Waffe' },
+      { code: 'CANTERA NUEVA', name: 'Cantera Nueva' },
+    ];
+    const servidorMock = http.createServer((req, res) => {
+      const u = new URL(req.url, 'http://127.0.0.1');
+      const headers = { 'Content-Type': 'application/json', Connection: 'close' };
+      if (u.pathname === '/api/bridge.php' && u.searchParams.get('action') === 'centros'
+        && req.headers['x-bridge-key'] === 'clave-panel-prueba') {
+        res.writeHead(200, headers);
+        res.end(JSON.stringify({ ok: true, centros: listaMock }));
+      } else {
+        res.writeHead(401, headers);
+        res.end(JSON.stringify({ ok: false, error: 'Clave del puente no válida.' }));
+      }
+    });
+    await new Promise((res) => servidorMock.listen(0, '127.0.0.1', res));
+    const puertoMock = servidorMock.address().port;
+    process.env.APP_URL = 'http://127.0.0.1:' + puertoMock;
+    process.env.BRIDGE_KEY = 'clave-panel-prueba';
+    try {
+      // (a) Lista del panel: el centro nuevo se resuelve.
+      const rPanel = await centros.actualizarDesdePanel();
+      verificar('el panel entrega la lista de centros', rPanel.ok === true && rPanel.n === 4);
+      verificar('el origen es el panel', centros.estado().origen === 'panel');
+      verificar('"caja cantera nueva" resuelve al centro nuevo del panel', centros.resolverCentro('caja cantera nueva') && centros.resolverCentro('caja cantera nueva').code === 'CANTERA NUEVA');
+      verificar('"caja planta garzón" resuelve con lista del panel', centros.resolverCentro('caja planta garzón').code === 'PLANTA GARZON');
+      r = decir(cliente, 'gasto de combustible 50000 caja cantera nueva');
+      verificar('con lista del panel: tarjeta muestra "Cantera Nueva"', contiene(r, 'Cantera Nueva'));
+      r = decir(cliente, 'sí');
+      verificar('con lista del panel: guarda "CANTERA NUEVA"', movimientos()[movimientos().length - 1].centroCosto === 'CANTERA NUEVA');
+      // Clave incorrecta -> 401, sin datos.
+      process.env.BRIDGE_KEY = 'clave-equivocada';
+      const rMal = await centros.actualizarDesdePanel();
+      verificar('clave incorrecta: el panel no entrega la lista', rMal.ok === false);
+      process.env.BRIDGE_KEY = 'clave-panel-prueba';
+      // (b) Panel caído: al arrancar de nuevo usa la caché en disco.
+      await new Promise((res) => servidorMock.close(res));
+      centros._resetear();
+      verificar('sin panel, al arrancar usa la caché', centros.cargarCache() === true && centros.estado().origen === 'cache');
+      verificar('con caché resuelve el centro nuevo', centros.resolverCentro('caja cantera nueva').code === 'CANTERA NUEVA');
+      r = decir(cliente, 'gasto de combustible 50000 caja cantera nueva');
+      verificar('con caché: tarjeta muestra "Cantera Nueva"', contiene(r, 'Cantera Nueva'));
+      r = decir(cliente, 'no');
+      // (c) Sin caché: usa la lista embebida de respaldo.
+      try { fs.unlinkSync(path.join(DATA, 'centros.json')); } catch (e) {}
+      centros._resetear();
+      verificar('sin caché usa la lista embebida', centros.estado().origen === 'respaldo');
+      verificar('sin caché resuelve "caja planta garzón" (respaldo)', centros.resolverCentro('caja planta garzón').code === 'PLANTA GARZON');
+      verificar('sin caché resuelve "caja concretos" (respaldo)', centros.resolverCentro('caja concretos').code === 'CONCRETOS PYS');
+      verificar('sin caché resuelve "caja waffe" (respaldo)', centros.resolverCentro('caja waffe').code === 'WAFFE');
+      verificar('sin caché "caja" sola sigue siendo "CAJA"', centros.resolverCentro('caja') === null);
+      r = decir(cliente, 'gasto de combustible 50000 caja waffe');
+      verificar('con respaldo: tarjeta muestra "Waffe"', contiene(r, 'Waffe'));
+      r = decir(cliente, 'sí');
+      verificar('con respaldo: guarda "WAFFE"', movimientos()[movimientos().length - 1].centroCosto === 'WAFFE');
+    } finally {
+      delete process.env.APP_URL;
+      delete process.env.BRIDGE_KEY;
+      try { if (servidorMock.listening) servidorMock.close(); } catch (e) {}
+    }
   } finally {
     restaurar();
   }
