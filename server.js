@@ -188,6 +188,14 @@ async function atenderMensajeWhatsApp(msg) {
   const numero = listaBlanca.numeroRemitente(msg.key);
   if (!numero) return;
   const jid = msg.key.remoteJid;
+  // v7.4: clave canónica para el cerebro = número resuelto.
+  // En Baileys 7.x el mismo remitente puede llegar como @lid en un
+  // mensaje y como @s.whatsapp.net en el siguiente. Si el baucher se
+  // guarda con una clave y el "sí" llega con la otra, la confirmación
+  // no encuentra el pendiente y responde "No te entendi" sin registrar
+  // nada (caso del 10 dic 2026: baucher $15.000 de Uriel). Las respuestas
+  // y el historial siguen usando el jid crudo, que sí sirve para responder.
+  const cliente = numero + '@s.whatsapp.net';
   // Solo Uriel: los demas se ignoran en silencio (ni se les responde).
   if (!autorizado(numero)) {
     console.log('Mensaje ignorado de numero no autorizado: ' + numero);
@@ -200,7 +208,7 @@ async function atenderMensajeWhatsApp(msg) {
 
   // --- Baucher: foto o PDF de comprobante ---
   if (esImagen || esPdf) {
-    await atenderBaucher(msg, jid, esPdf);
+    await atenderBaucher(msg, jid, esPdf, cliente);
     return;
   }
 
@@ -212,21 +220,22 @@ async function atenderMensajeWhatsApp(msg) {
     const r = agent.ensenar(texto.replace(/^enseña:/i, '').trim(), '');
     respuesta = r.mensaje;
   } else {
-    // v7.3: el cerebro recibe el NÚMERO resuelto, no el JID crudo.
+    // v7.3/v7.4: el cerebro recibe el NÚMERO resuelto, no el JID crudo.
     // Si el remitente llegó como @lid, el cerebro guardaría los
     // dígitos del LID como si fueran el teléfono y los recordatorios
     // se mandarían a un JID que no existe (el @lid solo sirve para
     // responder). La respuesta, el historial y los baucheres siguen
     // usando el jid crudo.
-    const r = agent.responder(texto, numero + '@s.whatsapp.net');
+    const r = agent.responder(texto, cliente);
     respuesta = r.respuesta;
     agregarHistorial(jid, 'user', texto);
     agregarHistorial(jid, 'assistant', respuesta);
     // Texto suelto que el cerebro no entendió como comando: casi
     // seguro es el motivo de un pago. Se guarda 5 minutos por si
-    // enseguida llega la foto del baucher.
+    // enseguida llega la foto del baucher. v7.4: con la clave canónica,
+    // para que el baucher lo encuentre aunque la foto llegue como @lid.
     if (conceptos.esCandidato(respuesta)) {
-      conceptos.guardar(jid, texto);
+      conceptos.guardar(cliente, texto);
       respuesta += '\n\nSi esto es el motivo de un pago, mándame la foto del baucher y lo junto con esto.';
     }
   }
@@ -242,7 +251,12 @@ async function atenderMensajeWhatsApp(msg) {
 // muestra a Uriel lo leido para que confirme o corrija. Sin su "sí"
 // no se registra nada. La imagen queda guardada en data/baucheres/
 // como respaldo del movimiento.
-async function atenderBaucher(msg, jid, esPdf) {
+async function atenderBaucher(msg, jid, esPdf, cliente) {
+  // jid = JID crudo para responder por WhatsApp; cliente = clave canónica
+  // (número resuelto) para el cerebro. v7.4: sin esto, si la foto llega
+  // como @lid el pendiente queda guardado bajo el LID y el "sí" (que el
+  // cerebro recibe con el número) no lo encuentra: "No te entendi".
+  cliente = cliente || jid;
   const caption = textoDeMensaje(msg).trim();
   if (!descargarMedio || !sock) {
     await sock.sendMessage(jid, { text: 'Recibí el baucher, pero la descarga de medios no está lista. Reinicia el puente y vuelve a intentarlo.' });
@@ -277,7 +291,7 @@ async function atenderBaucher(msg, jid, esPdf) {
     return;
   }
   if (lectura.sinTexto) {
-    const r = agent.proponerBaucher({ monto: null }, jid, { archivo: nombre, concepto: caption });
+    const r = agent.proponerBaucher({ monto: null }, cliente, { archivo: nombre, concepto: caption });
     await sock.sendMessage(jid, { text: 'El PDF no trae texto (parece una foto escaneada). ¿Me mandas la foto del baucher directamente?\n\n' + r });
     return;
   }
@@ -286,8 +300,8 @@ async function atenderBaucher(msg, jid, esPdf) {
   // Si no hay texto, el agente pregunta el motivo al proponer el baucher.
   const concepto = caption
     ? caption.replace(/^[^A-Za-z0-9]+/, '').trim()
-    : conceptos.tomarReciente(jid);
-  const respuesta = agent.proponerBaucher(lectura, jid, { archivo: nombre, concepto: concepto || 'Pago según baucher' });
+    : conceptos.tomarReciente(cliente);
+  const respuesta = agent.proponerBaucher(lectura, cliente, { archivo: nombre, concepto: concepto || 'Pago según baucher' });
   await sock.sendMessage(jid, { text: respuesta });
 }
 

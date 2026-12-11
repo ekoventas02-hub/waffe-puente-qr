@@ -690,6 +690,32 @@ async function main() {
     // "mis recordatorios" muestra también los fallidos.
     r = decir(uriel, 'mis recordatorios');
     verificar('lista: muestra los fallidos', contiene(r, 'Pagar a Luis Cadena 90000') && contiene(r, 'no se pudo enviar'));
+
+    console.log('\n23. Baucher v7.4: la foto como @lid y el "sí" como número confirman (misma persona)');
+    // Caso del 10 dic 2026: baucher de $15.000 de Uriel. La foto llegó con
+    // el remitente como @lid y el "sí" como @s.whatsapp.net; en la v7.2 el
+    // pendiente quedaba guardado bajo el LID, el "sí" no lo encontraba y
+    // el bot respondía "No te entendi" sin registrar nada. La v7.4 usa en
+    // server.js la misma clave canónica (número resuelto) en los dos lados.
+    const keyLid74 = { remoteJid: '111222333444555@lid', remoteJidAlt: '573001112233@s.whatsapp.net' };
+    const keyNum74 = { remoteJid: '573001112233@s.whatsapp.net' };
+    verificar('las dos formas resuelven al mismo número', listaBlanca.numeroRemitente(keyLid74) === '573001112233' && listaBlanca.numeroRemitente(keyNum74) === '573001112233');
+    const clienteCanon74 = listaBlanca.numeroRemitente(keyLid74) + '@s.whatsapp.net';
+    verificar('la clave canónica es el número', clienteCanon74 === uriel);
+    // Control negativo (el bug de la v7.2): pendiente guardado bajo el LID
+    // crudo y "sí" con el número: NO se registra y responde "No te entendi".
+    const nAntes74 = movimientos().length;
+    agent.proponerBaucher(datosBaucher, '111222333444555@lid', { archivo: 'baucher-v74-neg.jpg', concepto: 'Cena planta' });
+    r = decir(uriel, 'sí');
+    verificar('control: con claves distintas el "sí" no registra', movimientos().length === nAntes74);
+    verificar('control: con claves distintas responde "No te entendi"', contiene(r, 'No te entendi'));
+    // Camino v7.4: las dos lados usan la clave canónica y el "sí" registra.
+    const tarjeta74 = agent.proponerBaucher(datosBaucher, clienteCanon74, { archivo: 'baucher-v74.jpg', concepto: 'Cena planta, centro de costos Concretos PYS' });
+    verificar('v7.4: pide confirmar', contiene(tarjeta74, '¿Lo registro así?'));
+    r = decir(clienteCanon74, 'sí');
+    const mov74 = movimientos()[movimientos().length - 1];
+    verificar('v7.4: el "sí" registró el baucher', mov74 && mov74.baucher === 'baucher-v74.jpg' && mov74.valor === 200000);
+    verificar('v7.4: guardó el concepto', contiene(mov74.descripcion || '', 'Cena planta'));
   } finally {
     restaurar();
   }
