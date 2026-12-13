@@ -70,8 +70,8 @@
     <div id="wa-lista" class="aviso" style="display:none;"></div>
     <div class="qr" id="wa-qr"></div>
     <p>
-      <button class="accion secundario" onclick="desconectarWA()">Desconectar (cerrar sesión)</button>
-      <span class="muted">Al desconectar se borra la sesión y hay que escanear un QR nuevo.</span>
+      <button class="accion secundario" onclick="desconectarWA()">Desconectar y generar QR nuevo</button>
+      <span class="muted">Al desconectar se borra la sesión y el QR nuevo aparece solo aquí, sin reiniciar nada.</span>
     </p>
     <div class="aviso"><b>Primero con un número de prueba.</b> El QR no es oficial: si el número principal se usa para automatizar, WhatsApp lo puede bloquear. Cuando el piloto funcione, se pasa al número principal o a la API oficial de Meta.</div>
   </section>
@@ -227,9 +227,12 @@ async function cargarEstado() {
   $('wa-qr').innerHTML = w.qr ? '<img src="' + w.qr + '" alt="QR WhatsApp"><p>Escanea el QR con WhatsApp en el celular (Ajustes &gt; Dispositivos vinculados).</p>' : '<p class="muted">No hay QR en este momento.</p>';
 }
 async function desconectarWA() {
-  if (!confirm('¿Cerrar la sesión de WhatsApp? Habrá que escanear un QR nuevo.')) return;
+  if (!confirm('¿Cerrar la sesión de WhatsApp? El QR nuevo aparecerá solo en unos segundos.')) return;
   await api('/api/whatsapp/desconectar', 'POST', {});
   cargarEstado();
+  setTimeout(cargarEstado, 3000);
+  setTimeout(cargarEstado, 6000);
+  setTimeout(cargarEstado, 10000);
 }
 
 function burbuja(texto, clase) {

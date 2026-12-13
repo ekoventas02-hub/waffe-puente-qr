@@ -86,6 +86,19 @@ function esDueno(numero) {
 let descargarMedio = null;
 
 // ---- Conexion WhatsApp (Baileys) ----
+// v7.5: al cerrar sesion (desde el celular o con el boton del panel) el
+// puente borra la sesion guardada y genera un QR nuevo SOLO, sin reiniciar
+// el servidor ni borrar carpetas a mano.
+function programarQRNuevo() {
+  if (reintentando) return;
+  reintentando = true;
+  wa.estado = 'iniciando';
+  wa.qr = null;
+  wa.numero = null;
+  wa.detalle = 'Generando un QR nuevo automaticamente...';
+  setTimeout(() => { reintentando = false; iniciarWhatsApp(); }, 2000);
+}
+
 async function iniciarWhatsApp() {
   let Baileys;
   let QRCode;
@@ -138,9 +151,9 @@ async function iniciarWhatsApp() {
           : 0;
         wa.qr = null;
         if (codigo === DisconnectReason.loggedOut) {
-          wa.estado = 'sesion cerrada';
-          wa.detalle = 'Se cerró la sesión desde el celular. Borra la carpeta auth y reinicia para un QR nuevo.';
           try { fs.rmSync(path.join(DIR_DATOS, 'auth'), { recursive: true, force: true }); } catch (e) {}
+          programarQRNuevo();
+          wa.detalle = 'Se cerró la sesión desde el celular. Generando un QR nuevo automaticamente...';
         } else {
           wa.estado = 'reconectando';
           wa.detalle = 'Se perdió la conexión. Reintentando...';
@@ -723,10 +736,7 @@ const servidor = http.createServer(async (req, res) => {
       if (sock) await sock.logout();
     } catch (e) {}
     try { fs.rmSync(path.join(DIR_DATOS, 'auth'), { recursive: true, force: true }); } catch (e) {}
-    wa.estado = 'sesion cerrada';
-    wa.qr = null;
-    wa.numero = null;
-    wa.detalle = 'Sesión cerrada. Reinicia el servidor para un QR nuevo.';
+    programarQRNuevo();
     responderJSON(res, 200, { ok: true });
     return;
   }
